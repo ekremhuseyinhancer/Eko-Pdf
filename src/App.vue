@@ -152,7 +152,7 @@ async function render() {
     c.style.width = `${viewport.width}px`
     c.style.height = `${viewport.height}px`
     const ctx = c.getContext('2d')!
-    renderTask = p.render({ canvas: c, canvasContext: ctx, viewport, transform: scale === 1 ? undefined : [scale, 0, 0, scale, 0, 0] })
+    renderTask = p.render({ canvasContext: ctx, viewport, transform: scale === 1 ? undefined : [scale, 0, 0, scale, 0, 0] })
     await renderTask.promise
     const content = await p.getTextContent()
     const occurrences = new Map<string, number>()
