@@ -1,0 +1,28 @@
+name: Microsoft Store MSIX
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: npm install --no-package-lock --include=optional
+      - run: npm run tauri build -- --no-bundle
+      - name: Package MSIX for Microsoft Store
+        shell: pwsh
+        run: ./packaging/msix/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EKO-PDF-Store-MSIX-x64
+          path: EKO_PDF_0.1.2_x64.msix
+          if-no-files-found: error
