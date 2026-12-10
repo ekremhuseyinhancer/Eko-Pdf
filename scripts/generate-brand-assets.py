@@ -3,8 +3,9 @@
 Requires Pillow. The generated files are committed, so CI does not need Pillow.
 """
 
+import sys
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,44 +35,31 @@ def make_icons() -> None:
 
 def make_dmg_background() -> None:
     width, height = 760, 460
-    im = Image.new("RGB", (width, height))
-    pixels = im.load()
-    for y in range(height):
-        for x in range(width):
-            # Navy gradient, lit softly behind the two Finder icons.
-            t = (x / width) * .26 + (y / height) * .28
-            glow_left = max(0, 1 - ((x - 185) ** 2 / 87000 + (y - 280) ** 2 / 54000)) * .16
-            glow_right = max(0, 1 - ((x - 575) ** 2 / 87000 + (y - 280) ** 2 / 54000)) * .13
-            pixels[x, y] = (
-                int(13 + 20 * t + 31 * glow_left + 12 * glow_right),
-                int(25 + 27 * t + 41 * glow_left + 22 * glow_right),
-                int(44 + 38 * t + 63 * glow_left + 40 * glow_right),
-            )
-    im = im.convert("RGBA")
-    glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    gd.rounded_rectangle((97, 208, 283, 371), radius=28, fill=(255, 255, 255, 24))
-    gd.rounded_rectangle((477, 208, 663, 371), radius=28, fill=(255, 255, 255, 24))
-    im = Image.alpha_composite(im, glow.filter(ImageFilter.GaussianBlur(16)))
-    panel = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    panel_draw = ImageDraw.Draw(panel)
-    # The upper corners are kept clear: Finder can show hidden DMG metadata there.
-    panel_draw.rounded_rectangle((106, 214, 274, 362), radius=23, fill=(244, 248, 255, 24), outline=(205, 224, 255, 70), width=2)
-    panel_draw.rounded_rectangle((486, 214, 654, 362), radius=23, fill=(244, 248, 255, 24), outline=(205, 224, 255, 70), width=2)
-    im = Image.alpha_composite(im, panel)
+    im = Image.new("RGB", (width, height), "#f6f3ed")
     draw = ImageDraw.Draw(im)
-    draw.text((380, 117), "Sürükle ve kur", font=font(28, True), fill="#f7f9ff", anchor="mm")
-    draw.text((380, 151), "EKO PDF simgesini Applications klasörüne bırak", font=font(15), fill="#b9c8de", anchor="mm")
-    # The real app and Applications Finder icons occupy x=190/570, y=280.
-    # Decoration stays between them so neither label is covered.
-    draw.line((330, 285, 420, 285), fill="#ff897e", width=7)
-    draw.line((401, 267, 420, 285), fill="#ff897e", width=7)
-    draw.line((401, 303, 420, 285), fill="#ff897e", width=7)
-    draw.ellipse((320, 280, 329, 289), fill="#ff897e")
-    draw.text((380, 417), "EKO PDF  /  macOS", font=font(12, True), fill="#8ea2be", anchor="mm")
-    im.convert("RGB").save(DMG)
+    draw.rectangle((0, 0, width, 7), fill="#d77569")
+    draw.text((48, 38), "EKO PDF", font=font(13, True), fill="#233048")
+    draw.text((712, 38), "MACOS  /  KURULUM", font=font(11, True), fill="#8a7470", anchor="ra")
+    draw.line((48, 67, 712, 67), fill="#dfddd8", width=1)
+    draw.text((48, 94), "Mac'ine yerleştir.", font=font(34, True), fill="#1c2b43")
+    draw.text((48, 142), "EKO PDF simgesini Applications klasörüne sürükle.", font=font(15), fill="#5b6573")
+
+    # Finder draws the two real icons and their labels at these centers.
+    for x in (190, 570):
+        draw.rounded_rectangle((x - 104, 193, x + 104, 379), radius=23,
+                               fill="#ffffff", outline="#e1e0dc", width=2)
+    draw.rounded_rectangle((323, 259, 437, 309), radius=25, fill="#fbebe7")
+    draw.line((350, 284, 408, 284), fill="#ca6458", width=5)
+    draw.line((394, 270, 409, 284), fill="#ca6458", width=5)
+    draw.line((394, 298, 409, 284), fill="#ca6458", width=5)
+
+    draw.line((48, 410, 712, 410), fill="#dfddd8", width=1)
+    draw.text((48, 428), "PDF'lerini kendi bilgisayarında düzenle.", font=font(12), fill="#6e7885")
+    draw.text((712, 428), "eko pdf  ·  v0.1.2", font=font(12, True), fill="#b25e57", anchor="ra")
+    im.save(DMG)
 
 
 if __name__ == "__main__":
-    make_icons()
+    if "--dmg-only" not in sys.argv:
+        make_icons()
     make_dmg_background()

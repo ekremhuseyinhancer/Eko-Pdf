@@ -26,12 +26,16 @@ jobs:
             targets: ''
           - name: macOS Apple Silicon (APP + DMG)
             platform: macos-latest
-            args: --bundles app,dmg --target aarch64-apple-darwin
+            args: --bundles app --target aarch64-apple-darwin
             targets: aarch64-apple-darwin,x86_64-apple-darwin
+            mac_target: aarch64-apple-darwin
+            mac_arch: aarch64
           - name: macOS Intel (APP + DMG)
             platform: macos-latest
-            args: --bundles app,dmg --target x86_64-apple-darwin
+            args: --bundles app --target x86_64-apple-darwin
             targets: aarch64-apple-darwin,x86_64-apple-darwin
+            mac_target: x86_64-apple-darwin
+            mac_arch: x64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -82,9 +86,43 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_SIGNING_IDENTITY: ${{ startsWith(matrix.platform, 'macos-') && '-' || '' }}
-          # Tauri skips Finder icon placement on CI unless this is enabled.
-          TAURI_BUNDLER_DMG_IGNORE_CI: ${{ startsWith(matrix.platform, 'macos-') && 'true' || 'false' }}
         with:
           args: ${{ matrix.args }}
           uploadWorkflowArtifacts: true
           uploadUpdaterJson: false
+      - uses: actions/setup-python@v5
+        if: startsWith(matrix.platform, 'macos-')
+        with:
+          python-version: '3.12'
+      - name: Build styled macOS disk image
+        if: startsWith(matrix.platform, 'macos-')
+        shell: bash
+        env:
+          EKO_PDF_APP: src-tauri/target/${{ matrix.mac_target }}/release/bundle/macos/EKO PDF.app
+          EKO_PDF_DMG_BACKGROUND: src-tauri/images/dmg-background.png
+          EKO_PDF_DMG_ICON: src-tauri/icons/icon.icns
+          MAC_TARGET: ${{ matrix.mac_target }}
+          MAC_ARCH: ${{ matrix.mac_arch }}
+        run: |
+          set -euo pipefail
+          python -m pip install 'dmgbuild==1.6.7'
+          test -d "$EKO_PDF_APP"
+          version=$(python -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          output="src-tauri/target/$MAC_TARGET/release/bundle/dmg/EKO.PDF_${version}_${MAC_ARCH}.dmg"
+          mkdir -p "$(dirname "$output")"
+          dmgbuild -s packaging/macos/dmg_settings.py 'EKO PDF' "$output"
+          hdiutil verify "$output"
+          mountpoint="$RUNNER_TEMP/eko-pdf-dmg-${MAC_ARCH}"
+          mkdir -p "$mountpoint"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "$output"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          test -d "$mountpoint/EKO PDF.app"
+          test "$(readlink "$mountpoint/Applications")" = /Applications
+          test -s "$mountpoint/.DS_Store"
+          echo "Verified DMG: $output"
+      - uses: actions/upload-artifact@v4
+        if: startsWith(matrix.platform, 'macos-')
+        with:
+          name: darwin-${{ matrix.mac_arch }}-dmg
+          path: src-tauri/target/${{ matrix.mac_target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
