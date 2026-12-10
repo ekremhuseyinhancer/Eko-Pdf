@@ -1,0 +1,29 @@
+services:
+  eko-pdf:
+    build: .
+    container_name: eko-pdf
+    init: true
+    command: ["bash", "/app/docker/entrypoint.sh"]
+    shm_size: 1gb
+    ports:
+      - "127.0.0.1:6080:6080"
+    volumes:
+      - .:/app
+      - ${HOME}/Desktop:/host-desktop
+      - ${HOME}/Documents:/host-documents
+      - ${HOME}/Downloads:/host-downloads
+      - node_modules:/app/node_modules
+      - cargo_registry:/root/.cargo/registry
+      - cargo_git:/root/.cargo/git
+      - rust_target:/app/src-tauri/target
+    environment:
+      DISPLAY: ":99"
+      WEBKIT_DISABLE_COMPOSITING_MODE: "1"
+      NO_AT_BRIDGE: "1"
+      EKO_PDF_OUTPUT_DIR: /host-desktop
+    restart: unless-stopped
+volumes:
+  node_modules:
+  cargo_registry:
+  cargo_git:
+  rust_target:

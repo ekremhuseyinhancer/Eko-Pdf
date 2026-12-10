@@ -1,0 +1,11 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: #142236; }
+button { cursor: pointer; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.toolbar-button { @apply inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100; }
+.toolbar-button.active { @apply bg-blue-50 text-blue-700; }
+.format-button { @apply flex h-8 w-8 items-center justify-center rounded text-slate-600 hover:bg-slate-100; }
+.panel { @apply rounded-xl border border-slate-200 bg-white shadow-sm; }

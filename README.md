@@ -1,0 +1,43 @@
+# EKO PDF
+
+Tauri v2, Rust, Vue 3 ve PDF.js ile yerel PDF düzenleyici. Docker içinde gerçek Linux masaüstü uygulaması Xvfb ve noVNC üzerinden görüntülenir. Bir web sunucusu veya belge veritabanı yoktur.
+
+## Çalıştırma
+
+Docker daemon çalışırken proje dizininde:
+
+```bash
+docker compose up -d --build
+docker compose logs -f eko-pdf
+```
+
+Arayüz: http://localhost:6080/vnc.html (veya http://localhost:6080). İlk Rust derlemesi ve bağımlılıkların indirilmesi zaman alır. Uygulama açılana kadar logları izleyin. VNC yalnızca `127.0.0.1` adresine yayınlanır ve şifresizdir; uzak ağa açmayın.
+
+**PDF dosyası seç** ile dosya açın. Docker dosya seçicisindeki `/host-desktop`, `/host-documents`, `/host-downloads` Mac'teki Masaüstü, Belgeler ve İndirilenler klasörleridir; `/app` proje dizinidir. **Klasör seç** ile kayıt yerini değiştirebilirsiniz. Seçmezseniz dosya Mac Masaüstü'ne kaydedilir. Yeni PDF için `-duzenlenmis`, küçültülmüş PDF için `-kucultulmus` eki kullanılır; mevcut dosyaların üzerine yazılmaz.
+
+**Kaydet ve Görüntüle** önce dosya adı ile hedef klasörü gösterir. Aynı isimde dosya varsa uyarır ve kullanılmayan bir ad önerir; mevcut PDF'nin üzerine yazmaz. Kaydedilen yeni PDF aynı pencerede açılır. Üstteki **Kaydedilen PDF'yi aç** düğmesi son dosyayı yeniden yükler. Sayfa okları hem üst çubukta hem sayfanın üzerinde bulunur; `PageUp`/`PageDown` ile de gezilebilir. `Ctrl/Cmd+Z` geri alır, `Ctrl/Cmd+Shift+Z` ileri alır.
+
+## Şu anki kapsam
+
+- PDF.js ile sayfa görüntüleme, yakınlaştırma ve mevcut yazıyı tıklayarak seçme
+- Basit, tek parça ASCII metinleri PDF içerik akışında değiştirme; örnek `EKO PDF Test` yazısı düzenlenebilir
+- Metin, PNG/JPEG/WebP görseli, görsel imza ve kaşe ekleme; taşıma ve görsel/alan boyutlandırma
+- Yeni metin katmanı için kalın, italik, altı çizili, renk, boyut ve tıklanabilir HTTP(S) bağlantısı; biçim bütün metin katmanına uygulanır
+- Metin ve katman kenarlarına hizalama çizgileri, katman listesi, sağ tıkla katman silme ve geri/ileri alma
+- Beyaz kaplama alanı, sayfa silme, yeni PDF olarak kaydetme
+- İsteğe bağlı PDF küçültme: normal **Kaydet ve Görüntüle** sıkıştırma yapmaz; **PDF Küçült ve Kaydet** kullanılmayan nesneleri temizler, akışları sıkıştırır, uygun RGB JPEG görselleri yeniden kodlar ve büyük görselleri 1600 piksele indirir
+- Kaynak dosyayı bellekte tutan Rust/Lopdf düzenleme ve geçici dosya üzerinden kaydetme
+
+**Sınırlar:** Mevcut yazıyı değiştirme şu anda PDF içerik akışındaki tek parça ASCII yazı işlemlerini destekler. Parçalara bölünmüş, özel kodlanmış veya Unicode gömülü fontlu metinler için kayıt açık hata verir. Yeni metnin biçimi bütün katmana uygulanır; kaydedilen katmanlar PDF içerik akışına işlenir ve uygulamada yeniden açıldığında ayrı düzenlenebilir katman olarak saklanmaz. Uzun yazı yakındaki içeriğe taşabilir. Beyaz kaplama orijinal içerikleri PDF'den silmez; gizli bilgi çıkarmak için kullanmayın. Sayfa sıralama/ekleme, güvenli redaksiyon, PDF imza sertifikası ve PDFium entegrasyonu henüz uygulanmadı. İmza ve kaşe bu sürümde görsel katmandır. Döndürülmüş sayfalarda anotasyon koordinatları farklılaşabilir.
+
+## Windows ve macOS kurulum paketleri
+
+`.github/workflows/build-desktop.yml` Windows x64 için NSIS `-setup.exe` ve `.msi`; macOS Apple Silicon ile Intel için ayrı `.app` ve `.dmg` üretir. Docker içindeki Linux derlemesi bu işletim sistemlerinin kurulum paketlerini üretmez.
+
+1. Projeyi bir GitHub deposuna yükleyin (bu klasörde henüz Git deposu yok).
+2. Depoda **Actions → Desktop packages → Run workflow** seçin. `v0.1.0` gibi bir sürüm etiketi göndermek de aynı iş akışını başlatır.
+3. İşlem tamamlanınca ilgili çalışma sayfasının **Artifacts** bölümündeki paketi indirin. Windows'ta `-setup.exe` veya `.msi`, Mac'te bilgisayarın işlemcisine uygun `.dmg` dosyasını kurun.
+
+İş akışı paketleri şimdilik imzasız (macOS'ta geçici ad hoc imzalı) test sürümleridir. Başkalarına uyarısız dağıtım için Windows kod imzalama sertifikası; macOS için Apple Developer ID sertifikası ve noter onayı eklenmelidir. Sürüm numarasını yayımlamadan önce `package.json` ve `src-tauri/tauri.conf.json` içinde birlikte güncelleyin.
+
+Yerel olarak paket almak isteyenler ilgili işletim sisteminde Node.js, Rust ve Tauri sistem bağımlılıklarını kurup `npm ci` ve `npm run tauri build -- --bundles nsis,msi` (Windows) veya `npm run tauri build -- --bundles app,dmg` (Mac) komutlarını kullanabilir. Çıktılar `src-tauri/target/release/bundle/` altındadır.
