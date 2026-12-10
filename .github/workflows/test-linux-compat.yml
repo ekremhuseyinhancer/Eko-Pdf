@@ -1,0 +1,42 @@
+name: Linux package compatibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install-deb:
+    name: Install DEB on ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 26.04
+            image: ubuntu:26.04
+          - name: Debian 13
+            image: debian:13
+    steps:
+      - name: Download published x64 package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p package
+          gh release download v0.1.2 \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'EKO.PDF_0.1.2_amd64.deb' \
+            --dir package
+          test -s package/EKO.PDF_0.1.2_amd64.deb
+      - name: Install package and resolve runtime dependencies
+        run: |
+          docker run --rm --platform linux/amd64 \
+            -v "$GITHUB_WORKSPACE/package:/package:ro" \
+            '${{ matrix.image }}' bash -euc '
+              apt-get update
+              apt-get install -y /package/EKO.PDF_0.1.2_amd64.deb
+              package_name=$(dpkg-deb -f /package/EKO.PDF_0.1.2_amd64.deb Package)
+              dpkg-query -W -f="\${Status}\n" "$package_name" | grep -Fx "install ok installed"
+            '
