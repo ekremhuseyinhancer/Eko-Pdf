@@ -20,6 +20,10 @@ jobs:
             platform: windows-latest
             args: --bundles nsis,msi
             targets: ''
+          - name: Linux x64 (DEB + AppImage)
+            platform: ubuntu-22.04
+            args: --bundles deb,appimage
+            targets: ''
           - name: macOS Apple Silicon (APP + DMG)
             platform: macos-latest
             args: --bundles app,dmg --target aarch64-apple-darwin
@@ -40,10 +44,40 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+      - name: Install Linux desktop libraries
+        if: startsWith(matrix.platform, 'ubuntu-')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl wget file libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
       - name: Install frontend dependencies
         # The existing lockfile was generated on Linux and omits native CLI packages
         # for macOS and Windows; resolve optional packages on each runner.
         run: npm install --no-package-lock --include=optional
+      - name: Prepare Windows code signing certificate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERTIFICATE -and -not $env:WINDOWS_CERTIFICATE_PASSWORD) {
+            Write-Host 'No certificate configured: building an unsigned preview.'
+            exit 0
+          }
+          if (-not $env:WINDOWS_CERTIFICATE -or -not $env:WINDOWS_CERTIFICATE_PASSWORD) {
+            throw 'Both WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD are required.'
+          }
+          $path = Join-Path $env:RUNNER_TEMP 'eko-pdf-signing.pfx'
+          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          try {
+            $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $certificate = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $password
+            if (-not $certificate) { throw 'Certificate import failed.' }
+            $config = @{ bundle = @{ windows = @{ certificateThumbprint = $certificate.Thumbprint; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com' } } }
+            $config | ConvertTo-Json -Depth 5 | Set-Content src-tauri/tauri.windows.conf.json
+          } finally {
+            Remove-Item $path -ErrorAction SilentlyContinue
+          }
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

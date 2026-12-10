@@ -8,7 +8,10 @@ use serde::Serialize;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Edit {
-    Text { page: u32, x: f64, y: f64, text: String, size: f64, color: String, bold: bool, italic: bool, underline: bool, link: String },
+    Text { page: u32, x: f64, y: f64, text: String, size: f64, color: String, bold: bool, italic: bool, underline: bool, link: String,
+        #[serde(default, rename = "fontFamily")] font_family: Option<String>,
+        #[serde(default, rename = "sourceText")] source_text: Option<String>,
+        #[serde(default, rename = "sourceOccurrence")] source_occurrence: Option<usize> },
     ReplaceText { page: u32, original: String, text: String, occurrence: usize },
     Image { page: u32, x: f64, y: f64, width: f64, height: f64, data: String },
     Cover { page: u32, x: f64, y: f64, width: f64, height: f64 },
@@ -63,6 +66,64 @@ fn add_resource(doc: &mut Document, page_id: lopdf::ObjectId, category: &[u8], n
     Ok(())
 }
 
+fn familiar_font(family: Option<&str>, bold: bool, italic: bool) -> &'static str {
+    let family = family.unwrap_or("").to_ascii_lowercase();
+    let base = if family.contains("courier") || family.contains("mono") { "Courier" }
+        else if family.contains("times") || (family.contains("serif") && !family.contains("sans")) { "Times" }
+        else { "Helvetica" };
+    match (base, bold, italic) {
+        ("Courier", true, true) => "Courier-BoldOblique", ("Courier", true, false) => "Courier-Bold",
+        ("Courier", false, true) => "Courier-Oblique", ("Courier", false, false) => "Courier",
+        ("Times", true, true) => "Times-BoldItalic", ("Times", true, false) => "Times-Bold",
+        ("Times", false, true) => "Times-Italic", ("Times", false, false) => "Times-Roman",
+        (_, true, true) => "Helvetica-BoldOblique", (_, true, false) => "Helvetica-Bold",
+        (_, false, true) => "Helvetica-Oblique", _ => "Helvetica",
+    }
+}
+
+// For ordinary single-byte fonts, the existing PDF font resource can be reused.
+// Embedded subsets and CID fonts may not contain glyphs for the new text, so we avoid them.
+fn nearby_pdf_font(doc: &Document, page_id: lopdf::ObjectId, source: &str, occurrence: usize) -> Option<Vec<u8>> {
+    if !source.is_ascii() { return None; }
+    let content = doc.get_and_decode_page_content(page_id).ok()?;
+    let mut active_font = None;
+    let mut matches = 0;
+    let mut found = false;
+    for operation in content.operations {
+        if operation.operator == "Tf" {
+            active_font = operation.operands.first().and_then(|value| value.as_name().ok()).map(|name| name.to_vec());
+        } else if matches!(operation.operator.as_str(), "Tj" | "'" | "\"") {
+            if let Some(Object::String(bytes, _)) = operation.operands.last() {
+                if bytes == source.as_bytes() {
+                    if matches == occurrence { found = true; break; }
+                    matches += 1;
+                }
+            }
+        }
+    }
+    if !found { return None; }
+    let name = active_font?;
+    let mut id = page_id;
+    let resources = loop {
+        let page = doc.get_dictionary(id).ok()?;
+        if let Ok(resources) = page.get(b"Resources") {
+            break match resources { Object::Reference(ref_id) => doc.get_dictionary(*ref_id).ok()?.clone(), Object::Dictionary(dict) => dict.clone(), _ => return None };
+        }
+        id = page.get(b"Parent").ok()?.as_reference().ok()?;
+    };
+    let fonts = match resources.get(b"Font").ok()? { Object::Reference(ref_id) => doc.get_dictionary(*ref_id).ok()?.clone(), Object::Dictionary(dict) => dict.clone(), _ => return None };
+    let font = match fonts.get(&name).ok()? { Object::Reference(ref_id) => doc.get_dictionary(*ref_id).ok()?.clone(), Object::Dictionary(dict) => dict.clone(), _ => return None };
+    let subtype = font.get(b"Subtype").ok()?.as_name().ok()?;
+    if subtype != b"Type1" && subtype != b"TrueType" { return None; }
+    let base = font.get(b"BaseFont").ok()?.as_name().ok()?;
+    if base.contains(&b'+') { return None; }
+    if let Ok(encoding) = font.get(b"Encoding") {
+        let name = encoding.as_name().ok()?;
+        if name != b"WinAnsiEncoding" && name != b"StandardEncoding" { return None; }
+    }
+    Some(name)
+}
+
 fn replace_existing_text(doc: &mut Document, page: u32, original: &str, replacement: &str, occurrence: usize) -> Result<(), String> {
     if !original.is_ascii() || !replacement.is_ascii() {
         return Err("Bu PDF yazı tipiyle yalnızca ASCII metin doğrudan değiştirilebilir. Türkçe karakterler için gömülü yazı tipi desteği gerekiyor.".into());
@@ -97,22 +158,23 @@ fn apply_edit(doc: &mut Document, edit: Edit) -> Result<(), String> {
     let (left, bottom, pw, ph) = page_size(doc, page_id)?;
     let mut ops = vec![];
     match edit {
-        Edit::Text { x, y, text, size, color, bold, italic, underline, link, .. } => {
-            let font = match (bold, italic) {
-                (true, true) => "Helvetica-BoldOblique",
-                (true, false) => "Helvetica-Bold",
-                (false, true) => "Helvetica-Oblique",
-                _ => "Helvetica",
+        Edit::Text { x, y, text, size, color, bold, italic, underline, link, font_family, source_text, source_occurrence, .. } => {
+            let inherited = if !bold && !italic {
+                source_text.as_deref().and_then(|source| nearby_pdf_font(doc, page_id, source, source_occurrence.unwrap_or(0)))
+            } else { None };
+            let font_name = if let Some(name) = inherited { name } else {
+                let font = familiar_font(font_family.as_deref(), bold, italic);
+                let font_id = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => font, "Encoding" => "WinAnsiEncoding" });
+                let name = format!("EkoFont{}", font_id.0).into_bytes();
+                add_resource(doc, page_id, b"Font", &name, Object::Reference(font_id))?;
+                name
             };
-            let font_id = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => font, "Encoding" => "WinAnsiEncoding" });
-            let font_name = format!("EkoFont{}", font_id.0);
-            add_resource(doc, page_id, b"Font", font_name.as_bytes(), Object::Reference(font_id))?;
             let (r,g,b) = rgb(&color);
             let px = left + x * pw;
             let py = bottom + (1.0 - y) * ph - size;
             ops.extend([
                 Operation::new("q", vec![]), Operation::new("rg", vec![n(r), n(g), n(b)]),
-                Operation::new("BT", vec![]), Operation::new("Tf", vec![Object::Name(font_name.into_bytes()), n(size)]),
+                Operation::new("BT", vec![]), Operation::new("Tf", vec![Object::Name(font_name), n(size)]),
                 Operation::new("Td", vec![n(px), n(py)]),
             ]);
             let mut underline_ops = vec![];

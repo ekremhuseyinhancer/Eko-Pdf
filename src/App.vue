@@ -10,8 +10,8 @@ import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 type Tool = 'select' | 'editText' | 'text' | 'image' | 'signature' | 'stamp' | 'cover'
 type Edit =
-  | { kind: 'text'; page: number; x: number; y: number; text: string; size: number; color: string; bold: boolean; italic: boolean; underline: boolean; link: string; width: number; height: number; id: number }
-  | { kind: 'replaceText'; page: number; x: number; y: number; width: number; height: number; size: number; original: string; text: string; occurrence: number; id: number }
+  | { kind: 'text'; page: number; x: number; y: number; text: string; size: number; color: string; bold: boolean; italic: boolean; underline: boolean; link: string; width: number; height: number; id: number; fontFamily?: string; sourceText?: string; sourceOccurrence?: number }
+  | { kind: 'replaceText'; page: number; x: number; y: number; width: number; height: number; size: number; original: string; text: string; occurrence: number; id: number; fontFamily?: string }
   | { kind: 'image'; page: number; x: number; y: number; width: number; height: number; data: string; id: number }
   | { kind: 'cover'; page: number; x: number; y: number; width: number; height: number; id: number }
 
@@ -33,7 +33,7 @@ const error = ref('')
 const note = ref('')
 const imageData = ref('')
 const imageInput = ref<HTMLInputElement | null>(null)
-type TextHit = { page: number; x: number; y: number; width: number; height: number; size: number; text: string; occurrence: number }
+type TextHit = { page: number; x: number; y: number; width: number; height: number; size: number; text: string; occurrence: number; fontFamily?: string }
 const textHits = ref<TextHit[]>([])
 const saveDirectory = ref('')
 const lastSaved = ref('')
@@ -163,7 +163,7 @@ async function render() {
       const height = Math.max(8, item.height * zoom.value)
       const occurrence = occurrences.get(item.str) ?? 0
       occurrences.set(item.str, occurrence + 1)
-      return { page: page.value, x: matrix[4] / viewport.width, y: (matrix[5] - height) / viewport.height, width: Math.max(12, item.width * zoom.value) / viewport.width, height: height / viewport.height, size: height / zoom.value, text: item.str, occurrence }
+      return { page: page.value, x: matrix[4] / viewport.width, y: (matrix[5] - height) / viewport.height, width: Math.max(12, item.width * zoom.value) / viewport.width, height: height / viewport.height, size: height / zoom.value, text: item.str, occurrence, fontFamily: content.styles[item.fontName]?.fontFamily }
     })
   } catch (e) { if (!(e instanceof Error && e.name === 'RenderingCancelledException')) error.value = String(e) }
 }
@@ -173,7 +173,7 @@ function selectExisting(hit: TextHit, event: MouseEvent) {
   let edit = edits.value.find(e => e.kind === 'replaceText' && e.page === hit.page && e.original === hit.text && e.occurrence === hit.occurrence)
   if (!edit) {
     checkpoint()
-    edit = { kind: 'replaceText', page: hit.page, x: hit.x, y: hit.y, width: hit.width, height: hit.height, size: hit.size, original: hit.text, text: hit.text, occurrence: hit.occurrence, id: nextId.value++ }
+    edit = { kind: 'replaceText', page: hit.page, x: hit.x, y: hit.y, width: hit.width, height: hit.height, size: hit.size, original: hit.text, text: hit.text, occurrence: hit.occurrence, fontFamily: hit.fontFamily, id: nextId.value++ }
     edits.value.push(edit)
   }
   selected.value = edit.id
@@ -190,8 +190,15 @@ function onPageClick(event: MouseEvent) {
   const y = Math.max(0, Math.min(.98, (event.clientY - rect.top) / rect.height))
   const id = nextId.value++
   if (tool.value === 'text') {
+    const nearest = textHits.value.filter(hit => hit.page === page.value).map(hit => {
+      const dx = (x - Math.max(hit.x, Math.min(x, hit.x + hit.width))) * rect.width
+      const dy = (y - Math.max(hit.y, Math.min(y, hit.y + hit.height))) * rect.height
+      return { hit, distance: Math.hypot(dx, dy) }
+    }).sort((a, b) => a.distance - b.distance)[0]
+    const reference = nearest && nearest.distance < 110 ? nearest.hit : undefined
     checkpoint()
-    edits.value.push({ kind: 'text', page: page.value, x, y, text: 'Yeni metin', size: 16, color: '#142236', bold: false, italic: false, underline: false, link: '', width: .28, height: .04, id })
+    edits.value.push({ kind: 'text', page: page.value, x, y, text: 'Yeni metin', size: reference?.size ?? 16, color: '#142236', bold: false, italic: false, underline: false, link: '', width: .28, height: .04, id, fontFamily: reference?.fontFamily, sourceText: reference?.text, sourceOccurrence: reference?.occurrence })
+    if (reference) note.value = `Yakındaki yazı tipi ve ${Math.round(reference.size)} punto boyut uygulandı.`
     nextTick(() => { textInput.value?.focus(); textInput.value?.select() })
   } else if (tool.value === 'cover') {
     checkpoint()
@@ -360,8 +367,8 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
           <div v-if="guides.x !== undefined" class="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-fuchsia-500" :style="{ left: guides.x * 100 + '%' }" /><div v-if="guides.y !== undefined" class="pointer-events-none absolute left-0 right-0 z-30 h-px bg-fuchsia-500" :style="{ top: guides.y * 100 + '%' }" />
           <button v-for="hit in textHits.filter(h => h.page === page)" :key="`${hit.page}-${hit.occurrence}-${hit.text}`" class="absolute border border-transparent p-0 text-left hover:rounded hover:border-blue-500 hover:bg-blue-100/20" :class="tool === 'select' || tool === 'editText' ? 'cursor-text' : 'pointer-events-none'" :style="{ left: hit.x * 100 + '%', top: hit.y * 100 + '%', width: hit.width * 100 + '%', height: hit.height * 100 + '%' }" :title="`Düzenle: ${hit.text}`" @click="selectExisting(hit, $event)" />
           <div v-for="e in currentEdits" :key="e.id" class="absolute select-none overflow-visible border" :class="selected === e.id ? 'border-blue-500' : 'border-transparent hover:border-blue-300'" :style="{ left: e.x * 100 + '%', top: e.y * 100 + '%', width: e.width * 100 + '%', height: e.height * 100 + '%', cursor: e.kind === 'replaceText' ? 'text' : 'move' }" @pointerdown="e.kind !== 'replaceText' && startDrag($event, e)" @pointermove="moveDrag" @pointerup="endDrag" @click.stop="selected = e.id" @contextmenu.prevent.stop="selected = e.id; contextMenu = { x: $event.clientX, y: $event.clientY, id: e.id }">
-            <span v-if="e.kind === 'replaceText'" class="block w-max min-w-full whitespace-nowrap bg-white" :style="{ fontSize: e.size * zoom + 'px', lineHeight: 1.1 }">{{ e.text }}</span>
-            <span v-else-if="e.kind === 'text'" class="block whitespace-pre-line" :style="{ fontSize: e.size * zoom + 'px', color: e.color, lineHeight: 1.25, fontWeight: e.bold ? 'bold' : 'normal', fontStyle: e.italic ? 'italic' : 'normal', textDecoration: e.underline ? 'underline' : 'none' }">{{ e.text }}</span>
+            <span v-if="e.kind === 'replaceText'" class="block w-max min-w-full whitespace-nowrap bg-white" :style="{ fontSize: e.size * zoom + 'px', fontFamily: e.fontFamily, lineHeight: 1.1 }">{{ e.text }}</span>
+            <span v-else-if="e.kind === 'text'" class="block whitespace-pre-line" :style="{ fontSize: e.size * zoom + 'px', fontFamily: e.fontFamily, color: e.color, lineHeight: 1.25, fontWeight: e.bold ? 'bold' : 'normal', fontStyle: e.italic ? 'italic' : 'normal', textDecoration: e.underline ? 'underline' : 'none' }">{{ e.text }}</span>
             <img v-else-if="e.kind === 'image'" :src="'data:image/png;base64,' + e.data" class="h-full w-full object-fill" draggable="false" />
             <div v-else class="h-full w-full bg-white" />
             <div v-if="selected === e.id && e.kind !== 'replaceText'" class="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-blue-600" @pointerdown.stop="startDrag($event, e, true)" @pointermove.stop="moveDrag" @pointerup.stop="endDrag" />

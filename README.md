@@ -24,22 +24,23 @@ Arayüz: http://localhost:6080/vnc.html (veya http://localhost:6080). İlk Rust 
 - PDF.js ile sayfa görüntüleme, yakınlaştırma ve mevcut yazıyı tıklayarak seçme
 - Basit, tek parça ASCII metinleri PDF içerik akışında değiştirme; örnek `EKO PDF Test` yazısı düzenlenebilir
 - Metin, PNG/JPEG/WebP görseli, görsel imza ve kaşe ekleme; taşıma ve görsel/alan boyutlandırma
+- Yeni metin eklerken yakındaki mevcut yazının punto boyutunu ve mümkün olduğunda PDF içindeki basit yazı tipi kaynağını kullanma; mevcut metin doğrudan değiştirildiğinde PDF'deki orijinal yazı tipi ve boyut korunur
 - Yeni metin katmanı için kalın, italik, altı çizili, renk, boyut ve tıklanabilir HTTP(S) bağlantısı; biçim bütün metin katmanına uygulanır
 - Metin ve katman kenarlarına hizalama çizgileri, katman listesi, sağ tıkla katman silme ve geri/ileri alma
 - Beyaz kaplama alanı, sayfa silme, yeni PDF olarak kaydetme
 - İsteğe bağlı PDF küçültme: normal **Kaydet ve Görüntüle** sıkıştırma yapmaz; **PDF Küçült ve Kaydet** kullanılmayan nesneleri temizler, akışları sıkıştırır, uygun RGB JPEG görselleri yeniden kodlar ve büyük görselleri 1600 piksele indirir
 - Kaynak dosyayı bellekte tutan Rust/Lopdf düzenleme ve geçici dosya üzerinden kaydetme
 
-**Sınırlar:** Mevcut yazıyı değiştirme şu anda PDF içerik akışındaki tek parça ASCII yazı işlemlerini destekler. Parçalara bölünmüş, özel kodlanmış veya Unicode gömülü fontlu metinler için kayıt açık hata verir. Yeni metnin biçimi bütün katmana uygulanır; kaydedilen katmanlar PDF içerik akışına işlenir ve uygulamada yeniden açıldığında ayrı düzenlenebilir katman olarak saklanmaz. Uzun yazı yakındaki içeriğe taşabilir. Beyaz kaplama orijinal içerikleri PDF'den silmez; gizli bilgi çıkarmak için kullanmayın. Sayfa sıralama/ekleme, güvenli redaksiyon, PDF imza sertifikası ve PDFium entegrasyonu henüz uygulanmadı. İmza ve kaşe bu sürümde görsel katmandır. Döndürülmüş sayfalarda anotasyon koordinatları farklılaşabilir.
+**Sınırlar:** Mevcut yazıyı değiştirme şu anda PDF içerik akışındaki tek parça ASCII yazı işlemlerini destekler. Parçalara bölünmüş, özel kodlanmış veya Unicode gömülü fontlu metinler için kayıt açık hata verir. Yeni metnin otomatik yazı tipi eşleştirmesi basit tek baytlık fontlarda çalışır; gömülü alt kümeli ve özel kodlamalı fontlarda benzer standart fonta düşer. Yeni metnin biçimi bütün katmana uygulanır; kaydedilen katmanlar PDF içerik akışına işlenir ve uygulamada yeniden açıldığında ayrı düzenlenebilir katman olarak saklanmaz. Uzun yazı yakındaki içeriğe taşabilir. Beyaz kaplama orijinal içerikleri PDF'den silmez; gizli bilgi çıkarmak için kullanmayın. Sayfa sıralama/ekleme, güvenli redaksiyon, PDF imza sertifikası ve PDFium entegrasyonu henüz uygulanmadı. İmza ve kaşe bu sürümde görsel katmandır. Döndürülmüş sayfalarda anotasyon koordinatları farklılaşabilir.
 
 ## Windows ve macOS kurulum paketleri
 
-`.github/workflows/build-desktop.yml` Windows x64 için NSIS `-setup.exe` ve `.msi`; macOS Apple Silicon ile Intel için ayrı `.app` ve `.dmg` üretir. Docker içindeki Linux derlemesi bu işletim sistemlerinin kurulum paketlerini üretmez. DMG penceresinde uygulama simgesini Applications klasörüne sürükleyerek kurulur.
+`.github/workflows/build-desktop.yml` Windows x64 için NSIS `-setup.exe` ve `.msi`; macOS Apple Silicon ile Intel için ayrı `.app` ve `.dmg`; Linux x64 için `.deb` ve `.AppImage` üretir. Docker içindeki Linux geliştirme derlemesi diğer işletim sistemlerinin kurulum paketlerini üretmez. DMG penceresinde uygulama simgesini Applications klasörüne sürükleyerek kurulur.
 
 1. Projeyi bir GitHub deposuna yükleyin (bu klasörde henüz Git deposu yok).
 2. Depoda **Actions → Desktop packages → Run workflow** seçin. `v0.1.0` gibi bir sürüm etiketi göndermek de aynı iş akışını başlatır.
 3. İşlem tamamlanınca ilgili çalışma sayfasının **Artifacts** bölümündeki paketi indirin. Windows'ta `-setup.exe` veya `.msi`, Mac'te bilgisayarın işlemcisine uygun `.dmg` dosyasını kurun.
 
-İş akışı paketleri şimdilik imzasız (macOS'ta geçici ad hoc imzalı) test sürümleridir. Başkalarına uyarısız dağıtım için Windows kod imzalama sertifikası; macOS için Apple Developer ID sertifikası ve noter onayı eklenmelidir. Sürüm numarasını yayımlamadan önce `package.json` ve `src-tauri/tauri.conf.json` içinde birlikte güncelleyin.
+İş akışı paketleri şimdilik imzasız (macOS'ta geçici ad hoc imzalı) test sürümleridir. Windows Smart App Control imzasız EXE/MSI'yi engelleyebilir; kullanıcı güvenlik korumasını kapatmamalıdır. Güvenilir bir kod imzalama sertifikası edinip GitHub Actions Secrets'a PFX dosyasının Base64 içeriğini `WINDOWS_CERTIFICATE` ve parolasını `WINDOWS_CERTIFICATE_PASSWORD` olarak eklediğinizde iş akışı Windows derlemesini imzalar. Sertifika olmadan Windows engelini uygulama kodundan kaldırmak mümkün değildir. Mac'te geniş dağıtım için Apple Developer ID sertifikası ve noter onayı gerekir. Sürüm numarasını yayımlamadan önce `package.json`, `src-tauri/Cargo.toml` ve `src-tauri/tauri.conf.json` içinde birlikte güncelleyin.
 
 Yerel olarak paket almak isteyenler ilgili işletim sisteminde Node.js, Rust ve Tauri sistem bağımlılıklarını kurup `npm ci` ve `npm run tauri build -- --bundles nsis,msi` (Windows) veya `npm run tauri build -- --bundles app,dmg` (Mac) komutlarını kullanabilir. Çıktılar `src-tauri/target/release/bundle/` altındadır.
