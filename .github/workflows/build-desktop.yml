@@ -82,6 +82,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLE_SIGNING_IDENTITY: ${{ startsWith(matrix.platform, 'macos-') && '-' || '' }}
+          # Tauri skips Finder icon placement on CI unless this is enabled.
+          TAURI_BUNDLER_DMG_IGNORE_CI: ${{ startsWith(matrix.platform, 'macos-') && 'true' || 'false' }}
         with:
           args: ${{ matrix.args }}
           uploadWorkflowArtifacts: true

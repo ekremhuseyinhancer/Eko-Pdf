@@ -4,7 +4,7 @@ Requires Pillow. The generated files are committed, so CI does not need Pillow.
 """
 
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,26 +34,42 @@ def make_icons() -> None:
 
 def make_dmg_background() -> None:
     width, height = 760, 460
-    im = Image.new("RGB", (width, height), "#f7f9fc")
+    im = Image.new("RGB", (width, height))
+    pixels = im.load()
+    for y in range(height):
+        for x in range(width):
+            # Navy gradient, lit softly behind the two Finder icons.
+            t = (x / width) * .26 + (y / height) * .28
+            glow_left = max(0, 1 - ((x - 185) ** 2 / 87000 + (y - 280) ** 2 / 54000)) * .16
+            glow_right = max(0, 1 - ((x - 575) ** 2 / 87000 + (y - 280) ** 2 / 54000)) * .13
+            pixels[x, y] = (
+                int(13 + 20 * t + 31 * glow_left + 12 * glow_right),
+                int(25 + 27 * t + 41 * glow_left + 22 * glow_right),
+                int(44 + 38 * t + 63 * glow_left + 40 * glow_right),
+            )
+    im = im.convert("RGBA")
+    glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gd.rounded_rectangle((97, 208, 283, 371), radius=28, fill=(255, 255, 255, 24))
+    gd.rounded_rectangle((477, 208, 663, 371), radius=28, fill=(255, 255, 255, 24))
+    im = Image.alpha_composite(im, glow.filter(ImageFilter.GaussianBlur(16)))
+    panel = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    panel_draw = ImageDraw.Draw(panel)
+    # The upper corners are kept clear: Finder can show hidden DMG metadata there.
+    panel_draw.rounded_rectangle((106, 214, 274, 362), radius=23, fill=(244, 248, 255, 24), outline=(205, 224, 255, 70), width=2)
+    panel_draw.rounded_rectangle((486, 214, 654, 362), radius=23, fill=(244, 248, 255, 24), outline=(205, 224, 255, 70), width=2)
+    im = Image.alpha_composite(im, panel)
     draw = ImageDraw.Draw(im)
-    draw.rounded_rectangle((13, 13, 747, 447), radius=26, fill="#ffffff", outline="#e6eaf0", width=2)
-    draw.rounded_rectangle((31, 30, 72, 71), radius=11, fill="#fff1ee")
-    mark = Image.open(SOURCE).convert("RGBA").resize((39, 39), Image.Resampling.LANCZOS)
-    im.paste(mark, (32, 31), mark)
-    draw.text((86, 35), "EKO PDF", font=font(25, True), fill="#0b1628")
-    draw.text((86, 69), "Mac kurulumu", font=font(15), fill="#64748b")
-    draw.line((32, 95, 728, 95), fill="#edf0f4", width=2)
-    draw.text((380, 127), "Kurmak için sağa sürükle", font=font(22, True), fill="#17233a", anchor="mm")
-    draw.text((380, 157), "EKO PDF simgesini Applications klasörüne taşı.", font=font(15), fill="#64748b", anchor="mm")
-    # Finder places the app and Applications icons at x=190 and x=570, y=275.
-    draw.rounded_rectangle((101, 210, 279, 359), radius=23, fill="#f3f6fb", outline="#e7ebf2", width=2)
-    draw.rounded_rectangle((481, 210, 659, 359), radius=23, fill="#f3f6fb", outline="#e7ebf2", width=2)
-    draw.rounded_rectangle((326, 264, 434, 306), radius=21, fill="#fff0eb")
-    draw.line((345, 285, 416, 285), fill="#fa6659", width=6)
-    draw.line((398, 268, 416, 285), fill="#fa6659", width=6)
-    draw.line((398, 302, 416, 285), fill="#fa6659", width=6)
-    draw.text((380, 403), "EKO PDF  ·  Yerel PDF düzenleyici", font=font(15), fill="#7b8797", anchor="mm")
-    im.save(DMG)
+    draw.text((380, 117), "Sürükle ve kur", font=font(28, True), fill="#f7f9ff", anchor="mm")
+    draw.text((380, 151), "EKO PDF simgesini Applications klasörüne bırak", font=font(15), fill="#b9c8de", anchor="mm")
+    # The real app and Applications Finder icons occupy x=190/570, y=280.
+    # Decoration stays between them so neither label is covered.
+    draw.line((330, 285, 420, 285), fill="#ff897e", width=7)
+    draw.line((401, 267, 420, 285), fill="#ff897e", width=7)
+    draw.line((401, 303, 420, 285), fill="#ff897e", width=7)
+    draw.ellipse((320, 280, 329, 289), fill="#ff897e")
+    draw.text((380, 417), "EKO PDF  /  macOS", font=font(12, True), fill="#8ea2be", anchor="mm")
+    im.convert("RGB").save(DMG)
 
 
 if __name__ == "__main__":
