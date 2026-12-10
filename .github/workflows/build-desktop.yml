@@ -41,7 +41,9 @@ jobs:
         with:
           workspaces: src-tauri -> target
       - name: Install frontend dependencies
-        run: npm ci
+        # The existing lockfile was generated on Linux and omits native CLI packages
+        # for macOS and Windows; resolve optional packages on each runner.
+        run: npm install --no-package-lock --include=optional
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
