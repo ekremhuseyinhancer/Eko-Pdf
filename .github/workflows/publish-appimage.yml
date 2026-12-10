@@ -1,0 +1,33 @@
+name: Publish Linux AppImage
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Desktop packages workflow run ID
+        required: true
+      tag:
+        description: Existing release tag
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-amd64-appimage
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: dist
+      - name: Attach AppImage to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          test -f dist/*.AppImage
+          gh release upload "$RELEASE_TAG" dist/*.AppImage --repo "$GITHUB_REPOSITORY"

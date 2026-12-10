@@ -369,3 +369,25 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("EKO PDF could not start");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_text_reuses_the_nearby_pdf_font_and_selected_size() {
+        let mut doc = Document::load("../fixtures/sample.pdf").expect("fixture PDF");
+        let page_id = *doc.get_pages().get(&1).expect("first page");
+        assert_eq!(nearby_pdf_font(&doc, page_id, "EKO PDF Test", 0), Some(b"F1".to_vec()));
+        apply_edit(&mut doc, Edit::Text {
+            page: 1, x: 0.2, y: 0.2, text: "Ek metin".into(), size: 24.0,
+            color: "#142236".into(), bold: false, italic: false, underline: false, link: "".into(),
+            font_family: Some("Helvetica".into()), source_text: Some("EKO PDF Test".into()), source_occurrence: Some(0),
+        }).expect("add text");
+        let content = doc.get_and_decode_page_content(page_id).expect("page content");
+        let font_operations: Vec<_> = content.operations.iter().filter(|op| op.operator == "Tf").collect();
+        let appended = font_operations.last().expect("new font selection");
+        assert_eq!(appended.operands[0].as_name().unwrap(), b"F1");
+        assert!(matches!(appended.operands[1], Object::Real(value) if (value - 24.0).abs() < 0.01));
+    }
+}
