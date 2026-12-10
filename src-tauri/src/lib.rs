@@ -388,6 +388,11 @@ mod tests {
         let font_operations: Vec<_> = content.operations.iter().filter(|op| op.operator == "Tf").collect();
         let appended = font_operations.last().expect("new font selection");
         assert_eq!(appended.operands[0].as_name().unwrap(), b"F1");
-        assert!(matches!(appended.operands[1], Object::Real(value) if (value - 24.0).abs() < 0.01));
+        let size = match &appended.operands[1] {
+            Object::Integer(value) => *value as f64,
+            Object::Real(value) => *value as f64,
+            other => panic!("unexpected font size: {other:?}"),
+        };
+        assert!((size - 24.0).abs() < 0.01);
     }
 }
