@@ -2,6 +2,7 @@ node_modules/
 dist/
 target/
 src-tauri/target/
+packages/
 .DS_Store
 *.pdf
 !fixtures/*.pdf
