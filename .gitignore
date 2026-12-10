@@ -3,6 +3,7 @@ dist/
 target/
 src-tauri/target/
 packages/
+generated_images/
 .DS_Store
 *.pdf
 !fixtures/*.pdf

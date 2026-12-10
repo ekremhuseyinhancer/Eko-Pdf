@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import ekoLogo from './assets/eko-pdf-logo.png'
 import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye } from 'lucide-vue-next'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
@@ -331,7 +332,7 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
       </form>
     </div>
     <header class="flex h-[72px] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6">
-      <div class="flex items-center gap-3"><div class="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white"><FileText :size="23" /></div><div><div class="text-lg font-bold leading-5 tracking-tight">EKO <span class="text-blue-600">PDF</span></div><div class="text-[11px] text-slate-400">Masaüstü PDF editörü</div></div></div>
+      <div class="flex items-center gap-3"><img :src="ekoLogo" alt="EKO PDF kedi logosu" class="h-10 w-10 rounded-xl" /><div><div class="text-lg font-bold leading-5 tracking-tight">EKO <span class="text-rose-500">PDF</span></div><div class="text-[11px] text-slate-400">Masaüstü PDF editörü</div></div></div>
       <div class="flex min-w-0 items-center gap-2"><span class="max-w-44 truncate text-sm text-slate-500">{{ path ? path.split('/').pop() : 'Belge açılmadı' }}</span><div v-if="pdf" class="flex items-center rounded-lg border border-slate-200"><button class="p-1.5 disabled:opacity-30" aria-label="Önceki sayfa" :disabled="page === visiblePages[0]" @click="step(-1)"><ChevronLeft :size="17" /></button><span class="px-1 text-xs tabular-nums">{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button class="p-1.5 disabled:opacity-30" aria-label="Sonraki sayfa" :disabled="page === visiblePages[visiblePages.length - 1]" @click="step(1)"><ChevronRight :size="17" /></button></div></div>
       <div class="flex items-center gap-2"><button class="toolbar-button" :disabled="busy" @click="openPdf"><FolderOpen :size="17" /> Aç</button><button class="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50" :disabled="!pdf || busy" title="Yeni PDF oluşturur, küçültme yapmaz ve sonucu gösterir" @click="savePdf(false)"><Save :size="17" /> Kaydet ve Görüntüle</button></div>
     </header>

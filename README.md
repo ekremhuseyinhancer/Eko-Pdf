@@ -2,6 +2,8 @@
 
 Tauri v2, Rust, Vue 3 ve PDF.js ile yerel PDF düzenleyici. Docker içinde gerçek Linux masaüstü uygulaması Xvfb ve noVNC üzerinden görüntülenir. Bir web sunucusu veya belge veritabanı yoktur.
 
+Kullanıcılar için [indirme sayfası](https://ekremhuseyinhancer.github.io/Eko-Pdf/) Mac ve Windows kurulum dosyalarına yönlendirir. Sayfa statiktir; PDF dosyaları bu sayfaya yüklenmez.
+
 ## Çalıştırma
 
 Docker daemon çalışırken proje dizininde:
@@ -32,7 +34,7 @@ Arayüz: http://localhost:6080/vnc.html (veya http://localhost:6080). İlk Rust 
 
 ## Windows ve macOS kurulum paketleri
 
-`.github/workflows/build-desktop.yml` Windows x64 için NSIS `-setup.exe` ve `.msi`; macOS Apple Silicon ile Intel için ayrı `.app` ve `.dmg` üretir. Docker içindeki Linux derlemesi bu işletim sistemlerinin kurulum paketlerini üretmez.
+`.github/workflows/build-desktop.yml` Windows x64 için NSIS `-setup.exe` ve `.msi`; macOS Apple Silicon ile Intel için ayrı `.app` ve `.dmg` üretir. Docker içindeki Linux derlemesi bu işletim sistemlerinin kurulum paketlerini üretmez. DMG penceresinde uygulama simgesini Applications klasörüne sürükleyerek kurulur.
 
 1. Projeyi bir GitHub deposuna yükleyin (bu klasörde henüz Git deposu yok).
 2. Depoda **Actions → Desktop packages → Run workflow** seçin. `v0.1.0` gibi bir sürüm etiketi göndermek de aynı iş akışını başlatır.
