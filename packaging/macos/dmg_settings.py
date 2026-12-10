@@ -4,6 +4,7 @@ The macOS build job sets these paths after Tauri has created EKO PDF.app.
 """
 
 import os
+import subprocess
 
 app = os.environ["EKO_PDF_APP"]
 artwork = os.environ["EKO_PDF_DMG_BACKGROUND"]
@@ -15,7 +16,22 @@ icon = volume_icon
 background = artwork
 
 # Finder metadata belongs on the disk image but never in its icon view.
-hide = [".background", ".VolumeIcon.icns", ".DS_Store", ".fseventsd"]
+hide = [".background.png", ".VolumeIcon.icns"]
+
+
+def create_hook(mount_point, _options):
+    # dmgbuild writes .DS_Store immediately after this hook. Set its Finder
+    # invisible bit first so even a Mac set to show dotfiles keeps it out of
+    # the installer's two-icon layout.
+    ds_store = os.path.join(mount_point, ".DS_Store")
+    open(ds_store, "ab").close()
+    subprocess.check_call(["/usr/bin/SetFile", "-a", "V", ds_store])
+    for name in (".fseventsd", ".Trashes"):
+        path = os.path.join(mount_point, name)
+        if os.path.exists(path):
+            subprocess.check_call(["/usr/bin/SetFile", "-a", "V", path])
+
+
 hide_extensions = ["EKO PDF.app"]
 window_rect = ((220, 130), (760, 460))
 default_view = "icon-view"
