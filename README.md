@@ -4,6 +4,8 @@ Tauri v2, Rust, Vue 3 ve PDF.js ile yerel PDF düzenleyici. Docker içinde gerç
 
 Kullanıcılar için [indirme sayfası](https://ekremhuseyinhancer.github.io/Eko-Pdf/) Mac ve Windows kurulum dosyalarına yönlendirir. Sayfa statiktir; PDF dosyaları bu sayfaya yüklenmez.
 
+Adım adım [Türkçe kullanım kılavuzu](https://ekremhuseyinhancer.github.io/Eko-Pdf/kullanim.html) PDF açma, metin/görsel düzenleme, isteğe bağlı küçültme, kayıt klasörü, Docker dosya yolları ve kısayolları anlatır. [English](https://ekremhuseyinhancer.github.io/Eko-Pdf/guide.html) ve [Español](https://ekremhuseyinhancer.github.io/Eko-Pdf/guia.html) sürümleri de vardır. Site sayfalarını `python3 scripts/build-site.py` ve `python3 scripts/build-guide.py` ile yeniden üretin.
+
 ## Çalıştırma
 
 Docker daemon çalışırken proje dizininde:
