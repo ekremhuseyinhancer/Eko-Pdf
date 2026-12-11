@@ -19,6 +19,11 @@ export function replacementChanged(item: Annotation): boolean {
 }
 
 type TextRun = { text: string; font: PDFFont }
+function colorFromHex(value: string) {
+  const color = /^#[0-9a-f]{6}$/i.test(value) ? value : '#ffffff'
+  const [red, green, blue] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255)
+  return rgb(red, green, blue)
+}
 function textRuns(text: string, latin: PDFFont, extended: PDFFont,
   latinCharacters: Set<number>, extendedCharacters: Set<number>): TextRun[] {
   const runs: TextRun[] = []
@@ -75,7 +80,7 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
     const boxWidth = annotation.width * width
     const boxHeight = annotation.height * height
     if (annotation.type === 'cover') {
-      page.drawRectangle({ x, y, width: boxWidth, height: boxHeight, color: rgb(1, 1, 1) })
+      page.drawRectangle({ x, y, width: boxWidth, height: boxHeight, color: colorFromHex(annotation.color || '#ffffff') })
     } else if (annotation.type === 'image' && annotation.data) {
       const bytes = annotation.data.slice()
       const picture = bytes[0] === 0x89 ? await doc.embedPng(bytes) : await doc.embedJpg(bytes)

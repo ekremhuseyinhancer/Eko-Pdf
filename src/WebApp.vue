@@ -4,7 +4,7 @@ import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import logo from './assets/eko-pdf-logo.png'
 import { exportPdf, replacementChanged, type Annotation } from './web-pdf'
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, FilePlus2, FolderOpen, ImagePlus, Layers, MousePointer2, Redo2, Trash2, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { ArrowLeft, ChevronLeft, ChevronRight, Download, Pipette, FilePlus2, FolderOpen, ImagePlus, Layers, MousePointer2, Redo2, Trash2, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-vue-next'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 type TextHit = { text: string; x: number; y: number; width: number; height: number; size: number; fontFamily?: string; originalFontName?: string; previewFontId?: string; baseline: number; color?: string }
@@ -26,6 +26,7 @@ const busy = ref(false)
 const error = ref('')
 const message = ref('PDF dosyan yalnızca bu tarayıcıda işlenir.')
 const compact = ref(false)
+const pickingColor = ref(false)
 const history = ref<{ annotations: Annotation[]; removed: number[] }[]>([])
 const future = ref<{ annotations: Annotation[]; removed: number[] }[]>([])
 const visiblePages = computed(() => Array.from({ length: document.value?.numPages || 0 }, (_, i) => i + 1).filter(n => !removed.value.includes(n)))
@@ -97,7 +98,7 @@ async function readFile(event: Event) {
     await document.value?.destroy()
     document.value = pdf; original.value = bytes; name.value = file.name
     page.value = 1; annotations.value = []; removed.value = []; history.value = []; future.value = []
-    selected.value = null; nextId = 1; previewFonts.clear(); previewGlyphs.clear()
+    selected.value = null; nextId = 1; previewFonts.clear(); previewGlyphs.clear(); pickingColor.value = false
     message.value = `${file.name} açıldı. Düzenlemek için aracı seçip sayfaya tıkla.`
     await nextTick(); await render()
   } catch (e) { error.value = `PDF açılamadı: ${String(e)}` }
@@ -214,6 +215,26 @@ function changeSize(item: Annotation, event: Event) {
   item.size = size
   if (item.originalText !== undefined) item.height = Math.min(1 - item.y, Math.max(.003, item.height * size / previous))
 }
+function startColorPick(item: Annotation) {
+  selected.value = item.id
+  tool.value = 'select'
+  pickingColor.value = true
+  message.value = 'Damlalık açık: PDF sayfasında istediğin renge tıkla. İptal için Esc.'
+}
+function pickColor(event: MouseEvent) {
+  if (!pickingColor.value || !active.value || !canvas.value) return
+  event.preventDefault(); event.stopPropagation()
+  const target = canvas.value
+  const bounds = target.getBoundingClientRect()
+  const x = Math.max(0, Math.min(target.width - 1, Math.floor((event.clientX - bounds.left) * target.width / bounds.width)))
+  const y = Math.max(0, Math.min(target.height - 1, Math.floor((event.clientY - bounds.top) * target.height / bounds.height)))
+  const pixels = target.getContext('2d')?.getImageData(x, y, 1, 1).data
+  if (!pixels) return
+  remember()
+  active.value.color = `#${Array.from(pixels.slice(0, 3)).map(value => value.toString(16).padStart(2, '0')).join('')}`
+  pickingColor.value = false
+  message.value = `${active.value.color.toUpperCase()} rengi seçili katmana uygulandı.`
+}
 function place(event: MouseEvent) {
   if (tool.value === 'select') { selected.value = null; return }
   const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -223,7 +244,7 @@ function place(event: MouseEvent) {
   const id = nextId++
   const data: Annotation = tool.value === 'image' && pendingImage.value
     ? { id, page: page.value, type: 'image', x, y, width: .24, height: .17, data: markRaw(pendingImage.value) }
-    : tool.value === 'cover' ? { id, page: page.value, type: 'cover', x, y, width: .24, height: .06 }
+    : tool.value === 'cover' ? { id, page: page.value, type: 'cover', x, y, width: .24, height: .06, color: '#ffffff' }
     : { id, page: page.value, type: 'text', x, y, width: .3, height: .055, text: 'Yeni metin', size: 16, color: '#18243a' }
   annotations.value.push(data)
   selected.value = id; tool.value = 'select'; pendingImage.value = null
@@ -237,6 +258,7 @@ async function readImage(event: Event) {
   ;(event.target as HTMLInputElement).value = ''
 }
 function beginDrag(event: PointerEvent, annotation: Annotation, resize = false) {
+  if (pickingColor.value) return
   event.preventDefault(); event.stopPropagation(); selected.value = annotation.id; remember()
   drag = { id: annotation.id, x: annotation.x, y: annotation.y, width: annotation.width, height: annotation.height,
     size: annotation.size || 16, startX: event.clientX, startY: event.clientY, resize }
@@ -281,6 +303,7 @@ async function save() {
   finally { busy.value = false }
 }
 function onKeys(event: KeyboardEvent) {
+  if (event.key === 'Escape' && pickingColor.value) { pickingColor.value = false; message.value = 'Damlalık kapatıldı.'; return }
   if ((event.target as HTMLElement).closest('input, textarea')) return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); undo() }
   if ((event.key === 'Backspace' || event.key === 'Delete') && selected.value) { event.preventDefault(); deleteSelected() }
@@ -294,12 +317,12 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeys); document.
     <input ref="fileInput" class="hidden" type="file" accept="application/pdf,.pdf" @change="readFile">
     <input ref="imageInput" class="hidden" type="file" accept="image/png,image/jpeg" @change="readImage">
     <header class="web-header"><a href="../" class="web-back"><ArrowLeft :size="17" /> Siteye dön</a><div class="web-brand"><img :src="logo" alt=""><strong>EKO <span>PDF</span></strong><small>Tarayıcı editörü</small></div><div class="web-head-actions"><button class="web-light" :disabled="busy" @click="filePicker"><FolderOpen :size="17" /> PDF aç</button><button class="web-primary" :disabled="!document || busy" @click="save"><Download :size="17" /> PDF indir</button></div></header>
-    <div class="web-toolbar"><div class="web-tool-group"><button :class="{ current: tool === 'select' }" @click="tool = 'select'"><MousePointer2 :size="17" /> Seç</button><button :disabled="!document" :class="{ current: tool === 'text' }" @click="tool = 'text'"><Type :size="17" /> Metin</button><button :disabled="!document" @click="imageInput?.click()"><ImagePlus :size="17" /> Görsel</button><button :disabled="!document" :class="{ current: tool === 'cover' }" @click="tool = 'cover'"><FilePlus2 :size="17" /> Beyaz alan</button></div><div class="web-tool-group"><button title="Geri al" :disabled="!history.length" @click="undo"><Undo2 :size="17" /></button><button title="İleri al" :disabled="!future.length" @click="redo"><Redo2 :size="17" /></button><span class="web-divider"></span><button :disabled="!document" @click="zoom = Math.max(.5, zoom - .1)"><ZoomOut :size="17" /></button><span class="web-zoom">{{ Math.round(zoom * 100) }}%</span><button :disabled="!document" @click="zoom = Math.min(2, zoom + .1)"><ZoomIn :size="17" /></button></div></div>
+    <div class="web-toolbar"><div class="web-tool-group"><button :class="{ current: tool === 'select' }" @click="tool = 'select'"><MousePointer2 :size="17" /> Seç</button><button :disabled="!document" :class="{ current: tool === 'text' }" @click="tool = 'text'"><Type :size="17" /> Metin</button><button :disabled="!document" @click="imageInput?.click()"><ImagePlus :size="17" /> Görsel</button><button :disabled="!document" :class="{ current: tool === 'cover' }" @click="tool = 'cover'"><FilePlus2 :size="17" /> Arka plan</button></div><div class="web-tool-group"><button title="Geri al" :disabled="!history.length" @click="undo"><Undo2 :size="17" /></button><button title="İleri al" :disabled="!future.length" @click="redo"><Redo2 :size="17" /></button><span class="web-divider"></span><button :disabled="!document" @click="zoom = Math.max(.5, zoom - .1)"><ZoomOut :size="17" /></button><span class="web-zoom">{{ Math.round(zoom * 100) }}%</span><button :disabled="!document" @click="zoom = Math.min(2, zoom + .1)"><ZoomIn :size="17" /></button></div></div>
     <div class="web-status" :class="{ issue: error }">{{ error || message }}</div>
     <div class="web-layout"><aside class="web-pages"><div class="web-panel-heading">SAYFALAR <span>{{ visiblePages.length }}</span></div><template v-if="document"><button v-for="n in visiblePages" :key="n" class="web-page-thumb" :class="{ current: page === n }" @click="page = n"><span class="web-mini-page"><i></i><i></i><i></i></span>Sayfa {{ n }}</button><button class="web-delete-page" :disabled="visiblePages.length < 2" @click="deletePage"><Trash2 :size="15" /> Sayfayı sil</button></template></aside>
       <main class="web-stage"><div v-if="!document" class="web-empty"><div class="web-empty-icon"><img :src="logo" alt=""></div><span>HER ŞEY TARAYICINDA KALIR</span><h1>PDF’ni aç.<br>İstediğin gibi düzenle.</h1><p>Dosyan sunucuya gönderilmez. Düzenlemeyi bitirdiğinde yeni PDF’yi bilgisayarına indir.</p><button class="web-primary" @click="filePicker"><FolderOpen :size="18" /> Bilgisayarımdan PDF seç</button><small>PDF dosyaları · en fazla 75 MB</small></div>
-        <template v-else><div class="web-page-navigation"><button :disabled="visiblePages.indexOf(page) <= 0" @click="page = visiblePages[visiblePages.indexOf(page) - 1]"><ChevronLeft :size="19" /></button><span>{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="visiblePages.indexOf(page) >= visiblePages.length - 1" @click="page = visiblePages[visiblePages.indexOf(page) + 1]"><ChevronRight :size="19" /></button><strong>{{ name }}</strong></div><div class="web-scroll"><div class="web-paper" :class="{ placing: tool !== 'select' }" @click="place"><canvas ref="canvas"></canvas><div class="web-overlay"><span v-for="item in annotationsOnPage.filter(replacementChanged)" :key="`mask-${item.id}`" class="web-source-mask" :style="{ left: `${(item.sourceX ?? item.x) * 100}%`, top: `${(item.sourceY ?? item.y) * 100}%`, width: `${(item.sourceWidth ?? item.width) * 100}%`, height: `${(item.sourceHeight ?? item.height) * 100}%` }"></span><button v-for="(hit, index) in textHits" :key="index" class="web-text-hit" :style="{ left: `${hit.x * 100}%`, top: `${hit.y * 100}%`, width: `${hit.width * 100}%`, height: `${hit.height * 100}%` }" :title="`Metni düzenle: ${hit.text}`" @click="selectExisting(hit, $event)"></button><div v-for="item in annotationsOnPage" :key="item.id" class="web-annotation" :class="[item.type, { selected: selected === item.id, replacement: item.originalText !== undefined, unchanged: item.originalText !== undefined && !replacementChanged(item) }]" :style="{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.width * 100}%`, height: `${item.height * 100}%`, color: item.type === 'text' ? item.color : undefined, fontSize: item.type === 'text' && item.originalText === undefined ? `${replacementSize(item)}px` : undefined }" @click.stop="selected = item.id" @pointerdown="beginDrag($event, item)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"><template v-if="item.type === 'text' && item.originalText !== undefined"><template v-if="replacementChanged(item)"><span class="web-replacement-text" :style="{ fontSize: `${replacementSize(item)}px`, color: item.color, fontFamily: originalFontFamily(item), fontWeight: originalFontWeight(item), fontStyle: previewFont(item) ? 'normal' : /italic|oblique/i.test(item.originalFontName || '') ? 'italic' : 'normal' }">{{ previewText(item) }}</span></template></template><template v-else-if="item.type === 'text'">{{ item.text }}</template><img v-else-if="item.type === 'image' && item.data" :src="imageUrl(item.data)" alt="Eklenen görsel" draggable="false" @dragstart.prevent><span v-else></span><span v-if="selected === item.id" class="web-resize-handle" title="Boyutlandır" @pointerdown.stop="beginDrag($event, item, true)" @click.stop="selected = item.id"></span></div></div></div></div></template></main>
-      <aside class="web-properties"><div class="web-panel-heading"><Layers :size="15" /> KATMANLAR</div><template v-if="document"><button v-for="item in annotationsOnPage.slice().reverse()" :key="item.id" class="web-layer" :class="{ current: selected === item.id }" @click="selected = item.id">{{ item.type === 'text' ? 'T' : item.type === 'image' ? '▧' : '□' }} <span>{{ item.type === 'text' ? item.text || 'Metin' : item.type === 'image' ? 'Görsel' : 'Beyaz alan' }}</span></button><div class="web-layer muted">▤ <span>PDF sayfası</span></div><div class="web-properties-title">ÖZELLİKLER</div><template v-if="active"><label v-if="active.type === 'text'">Metin<textarea v-model="active.text" rows="4" @focus="remember"></textarea></label><label v-if="active.type === 'text'">Boyut (pt)<input :value="active.size" type="number" min="1" max="200" step=".5" @focus="remember" @input="changeSize(active, $event)"></label><label v-if="active.type === 'text'">Renk<input v-model="active.color" type="color" @focus="remember"></label><label>Genişlik (%)<input v-model.number="active.width" type="number" min=".02" max="1" step=".01" @focus="remember"></label><label>Yükseklik (%)<input v-model.number="active.height" type="number" min=".02" max="1" step=".01" @focus="remember"></label><button class="web-remove" @click="deleteSelected"><Trash2 :size="16" /> Katmanı sil</button></template><p v-else class="web-hint">Bir katman seç veya PDF üzerindeki metne tıkla.</p><div class="web-properties-title">KAYDETME</div><label class="web-checkbox"><input v-model="compact" type="checkbox"> Küçük dosyayı tercih et</label><p class="web-hint">Küçültme her PDF’de dosya boyutunu azaltmayabilir. Gizli bilgileri kaldırmak için beyaz alan kullanma.</p></template></aside></div>
+        <template v-else><div class="web-page-navigation"><button :disabled="visiblePages.indexOf(page) <= 0" @click="page = visiblePages[visiblePages.indexOf(page) - 1]"><ChevronLeft :size="19" /></button><span>{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="visiblePages.indexOf(page) >= visiblePages.length - 1" @click="page = visiblePages[visiblePages.indexOf(page) + 1]"><ChevronRight :size="19" /></button><strong>{{ name }}</strong></div><div class="web-scroll"><div class="web-paper" :class="{ placing: tool !== 'select' || pickingColor }" @click.capture="pickColor" @click="place"><canvas ref="canvas"></canvas><div class="web-overlay"><span v-for="item in annotationsOnPage.filter(replacementChanged)" :key="`mask-${item.id}`" class="web-source-mask" :style="{ left: `${(item.sourceX ?? item.x) * 100}%`, top: `${(item.sourceY ?? item.y) * 100}%`, width: `${(item.sourceWidth ?? item.width) * 100}%`, height: `${(item.sourceHeight ?? item.height) * 100}%` }"></span><button v-for="(hit, index) in textHits" :key="index" class="web-text-hit" :style="{ left: `${hit.x * 100}%`, top: `${hit.y * 100}%`, width: `${hit.width * 100}%`, height: `${hit.height * 100}%` }" :title="`Metni düzenle: ${hit.text}`" @click="selectExisting(hit, $event)"></button><div v-for="item in annotationsOnPage" :key="item.id" class="web-annotation" :class="[item.type, { selected: selected === item.id, replacement: item.originalText !== undefined, unchanged: item.originalText !== undefined && !replacementChanged(item) }]" :style="{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.width * 100}%`, height: `${item.height * 100}%`, backgroundColor: item.type === 'cover' ? item.color || '#ffffff' : undefined, color: item.type === 'text' ? item.color : undefined, fontSize: item.type === 'text' && item.originalText === undefined ? `${replacementSize(item)}px` : undefined }" @click.stop="selected = item.id" @pointerdown="beginDrag($event, item)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"><template v-if="item.type === 'text' && item.originalText !== undefined"><template v-if="replacementChanged(item)"><span class="web-replacement-text" :style="{ fontSize: `${replacementSize(item)}px`, color: item.color, fontFamily: originalFontFamily(item), fontWeight: originalFontWeight(item), fontStyle: previewFont(item) ? 'normal' : /italic|oblique/i.test(item.originalFontName || '') ? 'italic' : 'normal' }">{{ previewText(item) }}</span></template></template><template v-else-if="item.type === 'text'">{{ item.text }}</template><img v-else-if="item.type === 'image' && item.data" :src="imageUrl(item.data)" alt="Eklenen görsel" draggable="false" @dragstart.prevent><span v-else></span><span v-if="selected === item.id" class="web-resize-handle" title="Boyutlandır" @pointerdown.stop="beginDrag($event, item, true)" @click.stop="selected = item.id"></span></div></div></div></div></template></main>
+      <aside class="web-properties"><div class="web-panel-heading"><Layers :size="15" /> KATMANLAR</div><template v-if="document"><button v-for="item in annotationsOnPage.slice().reverse()" :key="item.id" class="web-layer" :class="{ current: selected === item.id }" @click="selected = item.id">{{ item.type === 'text' ? 'T' : item.type === 'image' ? '▧' : '□' }} <span>{{ item.type === 'text' ? item.text || 'Metin' : item.type === 'image' ? 'Görsel' : 'Arka plan' }}</span></button><div class="web-layer muted">▤ <span>PDF sayfası</span></div><div class="web-properties-title">ÖZELLİKLER</div><template v-if="active"><label v-if="active.type === 'text'">Metin<textarea v-model="active.text" rows="4" @focus="remember"></textarea></label><label v-if="active.type === 'text'">Boyut (pt)<input :value="active.size" type="number" min="1" max="200" step=".5" @focus="remember" @input="changeSize(active, $event)"></label><label v-if="active.type === 'text' || active.type === 'cover'">Renk<div class="web-color-control"><input v-model="active.color" type="color" @focus="remember"><button type="button" :class="{ current: pickingColor }" title="PDF üzerinden renk seç" @click="startColorPick(active)"><Pipette :size="17" /> Damlalık</button></div></label><label>Genişlik (%)<input v-model.number="active.width" type="number" min=".02" max="1" step=".01" @focus="remember"></label><label>Yükseklik (%)<input v-model.number="active.height" type="number" min=".02" max="1" step=".01" @focus="remember"></label><button class="web-remove" @click="deleteSelected"><Trash2 :size="16" /> Katmanı sil</button></template><p v-else class="web-hint">Bir katman seç veya PDF üzerindeki metne tıkla.</p><div class="web-properties-title">KAYDETME</div><label class="web-checkbox"><input v-model="compact" type="checkbox"> Küçük dosyayı tercih et</label><p class="web-hint">Küçültme her PDF’de dosya boyutunu azaltmayabilir. Gizli bilgileri kaldırmak için arka plan katmanını kullanma.</p></template></aside></div>
   </div>
 </template>
 
@@ -313,4 +336,8 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeys); document.
 .web-annotation.text:not(.replacement){font-family:"Eko PDF Noto Latin","Eko PDF Noto Ext",sans-serif;line-height:1.36}
 .web-annotation.selected{border:0;outline:2px solid #3978cf;outline-offset:0}
 .web-annotation.image img{pointer-events:none;user-select:none;-webkit-user-drag:none}
+.web-color-control{display:flex;align-items:center;gap:10px;margin-top:6px}
+.web-color-control input[type=color]{margin:0}
+.web-color-control button{display:inline-flex;align-items:center;gap:6px;border:1px solid #dce2ea;border-radius:7px;background:#fff;color:#52647b;padding:6px 9px;cursor:pointer;font-size:12px}
+.web-color-control button.current{border-color:#3978cf;background:#edf4ff;color:#245aa9}
 </style>
