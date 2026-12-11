@@ -37,6 +37,7 @@ let renderJob: pdfjs.RenderTask | null = null
 let drag: { id: number; x: number; y: number; width: number; height: number; size: number; startX: number; startY: number; resize: boolean } | null = null
 const previewFonts = new Map<string, string>()
 const previewGlyphs = new Map<string, Map<string, string>>()
+const originalCodes = new Map<string, Record<string, number>>()
 
 function operatorTextColors(ops: Awaited<ReturnType<pdfjs.PDFPageProxy['getOperatorList']>>): Map<string, string[]> {
   const colors = new Map<string, string[]>()
@@ -98,7 +99,7 @@ async function readFile(event: Event) {
     await document.value?.destroy()
     document.value = pdf; original.value = bytes; name.value = file.name
     page.value = 1; annotations.value = []; removed.value = []; history.value = []; future.value = []
-    selected.value = null; nextId = 1; previewFonts.clear(); previewGlyphs.clear(); pickingColor.value = false
+    selected.value = null; nextId = 1; previewFonts.clear(); previewGlyphs.clear(); originalCodes.clear(); pickingColor.value = false
     message.value = `${file.name} açıldı. Düzenlemek için aracı seçip sayfaya tıkla.`
     await nextTick(); await render()
   } catch (e) { error.value = `PDF açılamadı: ${String(e)}` }
@@ -125,10 +126,15 @@ async function render() {
       if (ops.fnArray[i] !== pdfjs.OPS.showText || !currentFont) continue
       const key = `${page.value}:${currentFont}`
       const mapping = previewGlyphs.get(key) || new Map<string, string>()
-      for (const glyph of ops.argsArray[i][0] as Array<{ unicode?: string; fontChar?: string } | number>) {
-        if (typeof glyph !== 'number' && glyph.unicode && glyph.fontChar) mapping.set(glyph.unicode, glyph.fontChar)
+      const codes = originalCodes.get(key) || {}
+      for (const glyph of ops.argsArray[i][0] as Array<{ unicode?: string; fontChar?: string; originalCharCode?: number } | number>) {
+        if (typeof glyph !== 'number' && glyph.unicode && glyph.fontChar) {
+          mapping.set(glyph.unicode, glyph.fontChar)
+          if (glyph.originalCharCode !== undefined) codes[glyph.unicode] = glyph.originalCharCode
+        }
       }
       previewGlyphs.set(key, mapping)
+      originalCodes.set(key, codes)
     }
     const fontNames = new Map<string, string>()
     textHits.value = content.items.filter(item => 'str' in item && item.str.trim()).map(item => {
@@ -153,9 +159,11 @@ async function render() {
         previewFontId: item.fontName,
         baseline: transform[5] / viewport.height, color: textColors.get(item.str.trim())?.shift() }
     })
+    await nextTick(); drawReplacementPreviews()
   } catch (e) { if (!(e instanceof Error && e.name === 'RenderingCancelledException')) error.value = String(e) }
 }
 watch([page, zoom], () => { nextTick(render) })
+watch(annotations, () => { nextTick(drawReplacementPreviews) }, { deep: true, flush: 'post' })
 function selectExisting(hit: TextHit, event: MouseEvent) {
   if (tool.value !== 'select') return
   event.stopPropagation()
@@ -177,6 +185,7 @@ function selectExisting(hit: TextHit, event: MouseEvent) {
     height: hit.height,
     text: hit.text, originalText: hit.text, size: hit.size, fontFamily: hit.fontFamily,
     originalFontName: hit.originalFontName, previewFontId: hit.previewFontId, baseline: hit.baseline,
+    sourceCodes: { ...originalCodes.get(`${page.value}:${hit.previewFontId || ''}`) },
     color: hit.color })
   selected.value = id
   message.value = 'Metni sağdan düzenle. Orijinal metin PDF içinde kalır; gizli bilgi silmek için kullanma.'
@@ -200,6 +209,35 @@ function previewText(item: Annotation): string {
   if (!previewFont(item)) return item.text || ''
   const glyphs = previewGlyphs.get(`${item.page}:${item.previewFontId || ''}`)!
   return [...(item.text || '')].map(char => glyphs.get(char) || char).join('')
+}
+function drawReplacementPreviews() {
+  const pageCanvas = canvas.value
+  if (!pageCanvas) return
+  const ratio = window.devicePixelRatio || 1
+  for (const item of annotationsOnPage.value) {
+    const font = previewFont(item)
+    const target = pageCanvas.parentElement?.querySelector<HTMLCanvasElement>(`canvas.web-replacement-canvas[data-id="${item.id}"]`)
+    if (!font || !target) continue
+    const size = (item.size || 16) * zoom.value
+    const lines = previewText(item).split('\n')
+    const context = target.getContext('2d')
+    if (!context) continue
+    context.font = `${size}px "${font}"`
+    const lineHeight = (item.sourceHeight ?? item.height) * pageCanvas.clientHeight
+      * (item.size || 16) / (item.sourceSize || item.size || 16)
+    const baseline = ((item.baseline ?? item.y) - (item.sourceY ?? item.y)) * pageCanvas.clientHeight
+      * (item.size || 16) / (item.sourceSize || item.size || 16)
+    const width = Math.max(item.width * pageCanvas.clientWidth,
+      ...lines.map(line => context.measureText(line).width + 2))
+    const height = Math.max(item.height * pageCanvas.clientHeight, baseline + lines.length * lineHeight)
+    target.style.width = `${width}px`; target.style.height = `${height}px`
+    target.width = Math.ceil(width * ratio); target.height = Math.ceil(height * ratio)
+    context.setTransform(ratio, 0, 0, ratio, 0, 0)
+    context.font = `${size}px "${font}"`
+    context.textBaseline = 'alphabetic'
+    context.fillStyle = item.color || '#000000'
+    lines.forEach((line, index) => context.fillText(line, 0, baseline + index * lineHeight))
+  }
 }
 function originalFontWeight(item: Annotation) {
   return !previewFont(item)
@@ -321,7 +359,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeys); document.
     <div class="web-status" :class="{ issue: error }">{{ error || message }}</div>
     <div class="web-layout"><aside class="web-pages"><div class="web-panel-heading">SAYFALAR <span>{{ visiblePages.length }}</span></div><template v-if="document"><button v-for="n in visiblePages" :key="n" class="web-page-thumb" :class="{ current: page === n }" @click="page = n"><span class="web-mini-page"><i></i><i></i><i></i></span>Sayfa {{ n }}</button><button class="web-delete-page" :disabled="visiblePages.length < 2" @click="deletePage"><Trash2 :size="15" /> Sayfayı sil</button></template></aside>
       <main class="web-stage"><div v-if="!document" class="web-empty"><div class="web-empty-icon"><img :src="logo" alt=""></div><span>HER ŞEY TARAYICINDA KALIR</span><h1>PDF’ni aç.<br>İstediğin gibi düzenle.</h1><p>Dosyan sunucuya gönderilmez. Düzenlemeyi bitirdiğinde yeni PDF’yi bilgisayarına indir.</p><button class="web-primary" @click="filePicker"><FolderOpen :size="18" /> Bilgisayarımdan PDF seç</button><small>PDF dosyaları · en fazla 75 MB</small></div>
-        <template v-else><div class="web-page-navigation"><button :disabled="visiblePages.indexOf(page) <= 0" @click="page = visiblePages[visiblePages.indexOf(page) - 1]"><ChevronLeft :size="19" /></button><span>{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="visiblePages.indexOf(page) >= visiblePages.length - 1" @click="page = visiblePages[visiblePages.indexOf(page) + 1]"><ChevronRight :size="19" /></button><strong>{{ name }}</strong></div><div class="web-scroll"><div class="web-paper" :class="{ placing: tool !== 'select' || pickingColor }" @click.capture="pickColor" @click="place"><canvas ref="canvas"></canvas><div class="web-overlay"><span v-for="item in annotationsOnPage.filter(replacementChanged)" :key="`mask-${item.id}`" class="web-source-mask" :style="{ left: `${(item.sourceX ?? item.x) * 100}%`, top: `${(item.sourceY ?? item.y) * 100}%`, width: `${(item.sourceWidth ?? item.width) * 100}%`, height: `${(item.sourceHeight ?? item.height) * 100}%` }"></span><button v-for="(hit, index) in textHits" :key="index" class="web-text-hit" :style="{ left: `${hit.x * 100}%`, top: `${hit.y * 100}%`, width: `${hit.width * 100}%`, height: `${hit.height * 100}%` }" :title="`Metni düzenle: ${hit.text}`" @click="selectExisting(hit, $event)"></button><div v-for="item in annotationsOnPage" :key="item.id" class="web-annotation" :class="[item.type, { selected: selected === item.id, replacement: item.originalText !== undefined, unchanged: item.originalText !== undefined && !replacementChanged(item) }]" :style="{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.width * 100}%`, height: `${item.height * 100}%`, backgroundColor: item.type === 'cover' ? item.color || '#ffffff' : undefined, color: item.type === 'text' ? item.color : undefined, fontSize: item.type === 'text' && item.originalText === undefined ? `${replacementSize(item)}px` : undefined }" @click.stop="selected = item.id" @pointerdown="beginDrag($event, item)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"><template v-if="item.type === 'text' && item.originalText !== undefined"><template v-if="replacementChanged(item)"><span class="web-replacement-text" :style="{ fontSize: `${replacementSize(item)}px`, color: item.color, fontFamily: originalFontFamily(item), fontWeight: originalFontWeight(item), fontStyle: previewFont(item) ? 'normal' : /italic|oblique/i.test(item.originalFontName || '') ? 'italic' : 'normal' }">{{ previewText(item) }}</span></template></template><template v-else-if="item.type === 'text'">{{ item.text }}</template><img v-else-if="item.type === 'image' && item.data" :src="imageUrl(item.data)" alt="Eklenen görsel" draggable="false" @dragstart.prevent><span v-else></span><span v-if="selected === item.id" class="web-resize-handle" title="Boyutlandır" @pointerdown.stop="beginDrag($event, item, true)" @click.stop="selected = item.id"></span></div></div></div></div></template></main>
+        <template v-else><div class="web-page-navigation"><button :disabled="visiblePages.indexOf(page) <= 0" @click="page = visiblePages[visiblePages.indexOf(page) - 1]"><ChevronLeft :size="19" /></button><span>{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="visiblePages.indexOf(page) >= visiblePages.length - 1" @click="page = visiblePages[visiblePages.indexOf(page) + 1]"><ChevronRight :size="19" /></button><strong>{{ name }}</strong></div><div class="web-scroll"><div class="web-paper" :class="{ placing: tool !== 'select' || pickingColor }" @click.capture="pickColor" @click="place"><canvas ref="canvas"></canvas><div class="web-overlay"><span v-for="item in annotationsOnPage.filter(replacementChanged)" :key="`mask-${item.id}`" class="web-source-mask" :style="{ left: `${(item.sourceX ?? item.x) * 100}%`, top: `${(item.sourceY ?? item.y) * 100}%`, width: `${(item.sourceWidth ?? item.width) * 100}%`, height: `${(item.sourceHeight ?? item.height) * 100}%` }"></span><button v-for="(hit, index) in textHits" :key="index" class="web-text-hit" :style="{ left: `${hit.x * 100}%`, top: `${hit.y * 100}%`, width: `${hit.width * 100}%`, height: `${hit.height * 100}%` }" :title="`Metni düzenle: ${hit.text}`" @click="selectExisting(hit, $event)"></button><div v-for="item in annotationsOnPage" :key="item.id" class="web-annotation" :class="[item.type, { selected: selected === item.id, replacement: item.originalText !== undefined, unchanged: item.originalText !== undefined && !replacementChanged(item) }]" :style="{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.width * 100}%`, height: `${item.height * 100}%`, backgroundColor: item.type === 'cover' ? item.color || '#ffffff' : undefined, color: item.type === 'text' ? item.color : undefined, fontSize: item.type === 'text' && item.originalText === undefined ? `${replacementSize(item)}px` : undefined }" @click.stop="selected = item.id" @pointerdown="beginDrag($event, item)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"><template v-if="item.type === 'text' && item.originalText !== undefined"><template v-if="replacementChanged(item)"><canvas v-if="previewFont(item)" class="web-replacement-canvas" :data-id="item.id"></canvas><span v-else class="web-replacement-text" :style="{ fontSize: `${replacementSize(item)}px`, color: item.color, fontFamily: originalFontFamily(item), fontWeight: originalFontWeight(item), fontStyle: previewFont(item) ? 'normal' : /italic|oblique/i.test(item.originalFontName || '') ? 'italic' : 'normal' }">{{ previewText(item) }}</span></template></template><template v-else-if="item.type === 'text'">{{ item.text }}</template><img v-else-if="item.type === 'image' && item.data" :src="imageUrl(item.data)" alt="Eklenen görsel" draggable="false" @dragstart.prevent><span v-else></span><span v-if="selected === item.id" class="web-resize-handle" title="Boyutlandır" @pointerdown.stop="beginDrag($event, item, true)" @click.stop="selected = item.id"></span></div></div></div></div></template></main>
       <aside class="web-properties"><div class="web-panel-heading"><Layers :size="15" /> KATMANLAR</div><template v-if="document"><button v-for="item in annotationsOnPage.slice().reverse()" :key="item.id" class="web-layer" :class="{ current: selected === item.id }" @click="selected = item.id">{{ item.type === 'text' ? 'T' : item.type === 'image' ? '▧' : '□' }} <span>{{ item.type === 'text' ? item.text || 'Metin' : item.type === 'image' ? 'Görsel' : 'Arka plan' }}</span></button><div class="web-layer muted">▤ <span>PDF sayfası</span></div><div class="web-properties-title">ÖZELLİKLER</div><template v-if="active"><label v-if="active.type === 'text'">Metin<textarea v-model="active.text" rows="4" @focus="remember"></textarea></label><label v-if="active.type === 'text'">Boyut (pt)<input :value="active.size" type="number" min="1" max="200" step=".5" @focus="remember" @input="changeSize(active, $event)"></label><label v-if="active.type === 'text' || active.type === 'cover'">Renk<div class="web-color-control"><input v-model="active.color" type="color" @focus="remember"><button type="button" :class="{ current: pickingColor }" title="PDF üzerinden renk seç" @click="startColorPick(active)"><Pipette :size="17" /> Damlalık</button></div></label><label>Genişlik (%)<input v-model.number="active.width" type="number" min=".02" max="1" step=".01" @focus="remember"></label><label>Yükseklik (%)<input v-model.number="active.height" type="number" min=".02" max="1" step=".01" @focus="remember"></label><button class="web-remove" @click="deleteSelected"><Trash2 :size="16" /> Katmanı sil</button></template><p v-else class="web-hint">Bir katman seç veya PDF üzerindeki metne tıkla.</p><div class="web-properties-title">KAYDETME</div><label class="web-checkbox"><input v-model="compact" type="checkbox"> Küçük dosyayı tercih et</label><p class="web-hint">Küçültme her PDF’de dosya boyutunu azaltmayabilir. Gizli bilgileri kaldırmak için arka plan katmanını kullanma.</p></template></aside></div>
   </div>
 </template>
@@ -336,6 +374,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeys); document.
 .web-annotation.text:not(.replacement){font-family:"Eko PDF Noto Latin","Eko PDF Noto Ext",sans-serif;line-height:1.36}
 .web-annotation.selected{border:0;outline:2px solid #3978cf;outline-offset:0}
 .web-annotation.image img{pointer-events:none;user-select:none;-webkit-user-drag:none}
+.web-replacement-canvas{display:block;position:absolute;left:0;top:0;pointer-events:none}
 .web-color-control{display:flex;align-items:center;gap:10px;margin-top:6px}
 .web-color-control input[type=color]{margin:0}
 .web-color-control button{display:inline-flex;align-items:center;gap:6px;border:1px solid #dce2ea;border-radius:7px;background:#fff;color:#52647b;padding:6px 9px;cursor:pointer;font-size:12px}

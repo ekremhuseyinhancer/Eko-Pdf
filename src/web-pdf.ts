@@ -1,4 +1,6 @@
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream, decodePDFRawStream, rgb, type PDFFont } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFStream,
+  beginText, decodePDFRawStream, endText, popGraphicsState, pushGraphicsState, rgb,
+  setFillingRgbColor, setFontAndSize, setTextMatrix, showText, type PDFFont } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import latinUrl from '@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff?url'
 import latinExtUrl from '@fontsource/noto-sans/files/noto-sans-latin-ext-400-normal.woff?url'
@@ -8,7 +10,7 @@ export type Annotation = {
   width: number; height: number; text?: string; size?: number; color?: string; data?: Uint8Array;
   originalText?: string; sourceX?: number; sourceY?: number; sourceWidth?: number; sourceHeight?: number;
   sourceSize?: number; sourceColor?: string; fontFamily?: string; originalFontName?: string;
-  previewFontId?: string; baseline?: number;
+  previewFontId?: string; baseline?: number; sourceCodes?: Record<string, number>;
 }
 
 export function replacementChanged(item: Annotation): boolean {
@@ -58,6 +60,16 @@ function embeddedFontBytes(doc: PDFDocument, page: ReturnType<PDFDocument['getPa
   return null
 }
 
+function originalFontResource(doc: PDFDocument, page: ReturnType<PDFDocument['getPage']>, name: string) {
+  const fonts = page.node.Resources()?.lookupMaybe(PDFName.of('Font'), PDFDict)
+  for (const [key, reference] of fonts?.entries() || []) {
+    const font = doc.context.lookup(reference, PDFDict)
+    if (font.get(PDFName.of('BaseFont'))?.toString().replace(/^\//, '') !== name) continue
+    return { key, bytesPerCode: font.get(PDFName.of('Subtype'))?.toString() === '/Type0' ? 2 : 1 }
+  }
+  return null
+}
+
 export async function exportPdf(source: Uint8Array, annotations: Annotation[], removed: number[], compact: boolean): Promise<Uint8Array> {
   const doc = await PDFDocument.load(source.slice(), { updateMetadata: false })
   doc.registerFontkit(fontkit)
@@ -96,6 +108,28 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const color = annotation.color || '#18243a'
       const [red, green, blue] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255)
       const lines = (annotation.text || '').split('\n')
+      if (annotation.originalText !== undefined && annotation.originalFontName && annotation.sourceCodes) {
+        const resource = originalFontResource(doc, page, annotation.originalFontName)
+        const characters = [...(annotation.text || '')].filter(char => char !== '\n')
+        if (resource && characters.every(char => Number.isInteger(annotation.sourceCodes![char])
+          && annotation.sourceCodes![char] >= 0 && annotation.sourceCodes![char] < 256 ** resource.bytesPerCode)) {
+          const size = annotation.size || 16
+          const baseline = (1 - annotation.y - ((annotation.baseline ?? annotation.y)
+            - (annotation.sourceY ?? annotation.y)) * size / (annotation.sourceSize || size)) * height
+          const lineHeight = (annotation.sourceHeight ?? annotation.height) * height
+            * size / (annotation.sourceSize || size)
+          page.pushOperators(pushGraphicsState(), setFillingRgbColor(red, green, blue))
+          lines.forEach((line, index) => {
+            const hex = [...line].map(char => annotation.sourceCodes![char]
+              .toString(16).padStart(resource.bytesPerCode * 2, '0')).join('')
+            page.pushOperators(beginText(), setFontAndSize(resource.key, size),
+              setTextMatrix(1, 0, 0, 1, x, baseline - index * lineHeight),
+              showText(PDFHexString.of(hex)), endText())
+          })
+          page.pushOperators(popGraphicsState())
+          continue
+        }
+      }
       let preferred: PDFFont | null = null
       if (annotation.originalText !== undefined) {
         if (!annotation.originalFontName) throw new Error('Bu metnin orijinal fontu belirlenemedi; görünümü değiştirmeden kaydedilemiyor.')
