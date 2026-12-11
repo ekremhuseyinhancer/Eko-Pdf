@@ -57,6 +57,20 @@ jobs:
         # The existing lockfile was generated on Linux and omits native CLI packages
         # for macOS and Windows; resolve optional packages on each runner.
         run: npm install --no-package-lock --include=optional
+      - name: Configure macOS signing
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          if [[ -z "$APPLE_CERTIFICATE" ]]; then
+            echo 'APPLE_SIGNING_IDENTITY=-' >> "$GITHUB_ENV"
+            echo 'Building an ad hoc signed preview; macOS may block launch.'
+          elif [[ -z "$APPLE_CERTIFICATE_PASSWORD" ]]; then
+            echo 'APPLE_CERTIFICATE_PASSWORD is required with APPLE_CERTIFICATE.' >&2
+            exit 1
+          fi
       - name: Prepare Windows code signing certificate
         if: runner.os == 'Windows'
         shell: pwsh
@@ -85,7 +99,8 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_SIGNING_IDENTITY: ${{ startsWith(matrix.platform, 'macos-') && '-' || '' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         with:
           args: ${{ matrix.args }}
           uploadWorkflowArtifacts: true
@@ -99,10 +114,12 @@ jobs:
         shell: bash
         env:
           EKO_PDF_APP: src-tauri/target/${{ matrix.mac_target }}/release/bundle/macos/EKO PDF.app
-          EKO_PDF_DMG_BACKGROUND: src-tauri/images/dmg-background.png
-          EKO_PDF_DMG_ICON: src-tauri/icons/icon.icns
           MAC_TARGET: ${{ matrix.mac_target }}
           MAC_ARCH: ${{ matrix.mac_arch }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           python -m pip install 'dmgbuild==1.6.7'
@@ -111,6 +128,16 @@ jobs:
           output="src-tauri/target/$MAC_TARGET/release/bundle/dmg/EKO.PDF_${version}_${MAC_ARCH}.dmg"
           mkdir -p "$(dirname "$output")"
           dmgbuild -s packaging/macos/dmg_settings.py 'EKO PDF' "$output"
+          if [[ -n "$APPLE_CERTIFICATE" ]]; then
+            if [[ -z "$APPLE_ID" || -z "$APPLE_APP_SPECIFIC_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
+              echo 'APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID are required to notarize signed macOS builds.' >&2
+              exit 1
+            fi
+            codesign --verify --deep --strict --verbose=2 "$EKO_PDF_APP"
+            xcrun notarytool submit "$output" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+            xcrun stapler staple "$output"
+            xcrun stapler validate "$output"
+          fi
           hdiutil verify "$output"
           mountpoint="$RUNNER_TEMP/eko-pdf-dmg-${MAC_ARCH}"
           mkdir -p "$mountpoint"
@@ -119,6 +146,8 @@ jobs:
           test -d "$mountpoint/EKO PDF.app"
           test "$(readlink "$mountpoint/Applications")" = /Applications
           test -s "$mountpoint/.DS_Store"
+          test ! -e "$mountpoint/.background.png"
+          test ! -e "$mountpoint/.VolumeIcon.icns"
           echo "Verified DMG: $output"
       - uses: actions/upload-artifact@v4
         if: startsWith(matrix.platform, 'macos-')

@@ -7,16 +7,15 @@ import os
 import subprocess
 
 app = os.environ["EKO_PDF_APP"]
-artwork = os.environ["EKO_PDF_DMG_BACKGROUND"]
-volume_icon = os.environ["EKO_PDF_DMG_ICON"]
 
 files = [app]
 symlinks = {"Applications": "/Applications"}
-icon = volume_icon
-background = artwork
+icon = None
+background = "#f6f3ed"
 
-# Finder metadata belongs on the disk image but never in its icon view.
-hide = [".background.png", ".VolumeIcon.icns"]
+# A solid Finder background needs no .background.png or .VolumeIcon.icns
+# entries, so a user showing hidden files still sees a clean window.
+hide = []
 
 
 def create_hook(mount_point, _options):
@@ -33,15 +32,15 @@ def create_hook(mount_point, _options):
 
 
 hide_extensions = ["EKO PDF.app"]
-window_rect = ((220, 130), (760, 460))
+window_rect = ((220, 130), (640, 340))
 default_view = "icon-view"
 show_toolbar = False
 show_sidebar = False
 show_status_bar = False
 show_pathbar = False
 show_tab_view = False
-icon_size = 116
+icon_size = 112
 text_size = 13
 label_pos = "bottom"
 arrange_by = None
-icon_locations = {"EKO PDF.app": (190, 280), "Applications": (570, 280)}
+icon_locations = {"EKO PDF.app": (170, 170), "Applications": (470, 170)}
