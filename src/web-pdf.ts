@@ -6,7 +6,15 @@ import latinExtUrl from '@fontsource/noto-sans/files/noto-sans-latin-ext-400-nor
 export type Annotation = {
   id: number; page: number; type: 'text' | 'image' | 'cover'; x: number; y: number;
   width: number; height: number; text?: string; size?: number; color?: string; data?: Uint8Array;
-  originalText?: string; sourceWidth?: number; fontFamily?: string; originalFontName?: string; baseline?: number;
+  originalText?: string; sourceX?: number; sourceY?: number; sourceWidth?: number; sourceHeight?: number;
+  sourceSize?: number; sourceColor?: string; fontFamily?: string; originalFontName?: string; baseline?: number;
+}
+
+export function replacementChanged(item: Annotation): boolean {
+  return item.originalText !== undefined && (item.text !== item.originalText
+    || item.color !== item.sourceColor || Math.abs((item.size || 0) - (item.sourceSize || 0)) > .001
+    || Math.abs(item.x - (item.sourceX ?? item.x)) > .00001
+    || Math.abs(item.y - (item.sourceY ?? item.y)) > .00001)
 }
 
 type TextRun = { text: string; font: PDFFont }
@@ -77,10 +85,12 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const picture = bytes[0] === 0x89 ? await doc.embedPng(bytes) : await doc.embedJpg(bytes)
       page.drawImage(picture, { x, y, width: boxWidth, height: boxHeight })
     } else if (annotation.type === 'text') {
-      if (annotation.originalText !== undefined && annotation.text === annotation.originalText) continue
+      if (annotation.originalText !== undefined && !replacementChanged(annotation)) continue
       if (annotation.originalText !== undefined) {
-        page.drawRectangle({ x, y, width: (annotation.sourceWidth ?? annotation.width) * width,
-          height: boxHeight, color: rgb(1, 1, 1) })
+        page.drawRectangle({ x: (annotation.sourceX ?? annotation.x) * width,
+          y: (1 - (annotation.sourceY ?? annotation.y) - (annotation.sourceHeight ?? annotation.height)) * height,
+          width: (annotation.sourceWidth ?? annotation.width) * width,
+          height: (annotation.sourceHeight ?? annotation.height) * height, color: rgb(1, 1, 1) })
       }
       const color = annotation.color || '#18243a'
       const [red, green, blue] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255)
@@ -108,16 +118,13 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const metricsFont = preferred || fallbackLatin
       const fontHeight = metricsFont.heightAtSize(1)
       const fontDescent = fontHeight - metricsFont.heightAtSize(1, { descender: false })
-      const size = annotation.originalText !== undefined
-        ? Math.min(annotation.size || 16,
-          Math.max(1, boxWidth - 2) / Math.max(...runs.map(line => line.reduce((sum, run) => sum + run.font.widthOfTextAtSize(run.text, 1), 0)), .01),
-          boxHeight / Math.max(.01, lines.length * fontHeight))
-        : annotation.size || 16
+      const size = annotation.size || 16
       runs.forEach((line, index) => {
         let offset = 0
         for (const run of line) {
           page.drawText(run.text, { x: x + offset, y: (annotation.baseline !== undefined && annotation.originalText !== undefined
-            ? (1 - annotation.baseline) * height : y + size * fontDescent)
+            ? (1 - annotation.y - (annotation.baseline - (annotation.sourceY ?? annotation.y))
+              * size / (annotation.sourceSize || size)) * height : y + size * fontDescent)
             + size * (lines.length - index - 1) * fontHeight,
             size, font: run.font, color: rgb(red, green, blue) })
           offset += run.font.widthOfTextAtSize(run.text, size)
