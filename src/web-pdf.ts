@@ -2,8 +2,6 @@ import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream, decod
 import fontkit from '@pdf-lib/fontkit'
 import latinUrl from '@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff?url'
 import latinExtUrl from '@fontsource/noto-sans/files/noto-sans-latin-ext-400-normal.woff?url'
-import boldLatinUrl from '@fontsource/noto-sans/files/noto-sans-latin-700-normal.woff?url'
-import boldLatinExtUrl from '@fontsource/noto-sans/files/noto-sans-latin-ext-700-normal.woff?url'
 
 export type Annotation = {
   id: number; page: number; type: 'text' | 'image' | 'cover'; x: number; y: number;
@@ -26,7 +24,7 @@ function textRuns(text: string, latin: PDFFont, extended: PDFFont,
   return runs
 }
 
-async function originalFont(doc: PDFDocument, page: ReturnType<PDFDocument['getPage']>, name: string): Promise<PDFFont | null> {
+function embeddedFontBytes(doc: PDFDocument, page: ReturnType<PDFDocument['getPage']>, name: string): Uint8Array | null {
   const resources = page.node.Resources()
   const fonts = resources?.lookupMaybe(PDFName.of('Font'), PDFDict)
   if (!fonts) return null
@@ -40,10 +38,15 @@ async function originalFont(doc: PDFDocument, page: ReturnType<PDFDocument['getP
       || descriptor.lookupMaybe(PDFName.of('FontFile3'), PDFStream)
       || descriptor.lookupMaybe(PDFName.of('FontFile'), PDFStream)
     if (!(stream instanceof PDFRawStream)) return null
-    try { return await doc.embedFont(decodePDFRawStream(stream).decode(), { subset: true }) }
+    try { return decodePDFRawStream(stream).decode() }
     catch { return null }
   }
   return null
+}
+
+export async function originalFontBytes(source: Uint8Array, pageNumber: number, name: string): Promise<Uint8Array | null> {
+  const doc = await PDFDocument.load(source.slice(), { updateMetadata: false })
+  return embeddedFontBytes(doc, doc.getPage(pageNumber - 1), name)
 }
 
 export async function exportPdf(source: Uint8Array, annotations: Annotation[], removed: number[], compact: boolean): Promise<Uint8Array> {
@@ -59,15 +62,6 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
   const latinCharacters = new Set(latin.getCharacterSet())
   const extendedCharacters = new Set(extended.getCharacterSet())
   const originalFonts = new Map<string, PDFFont | null>()
-  let boldFallback: Promise<[PDFFont, PDFFont]> | null = null
-  async function boldFonts(): Promise<[PDFFont, PDFFont]> {
-    if (!boldFallback) boldFallback = Promise.all([boldLatinUrl, boldLatinExtUrl].map(async url => {
-      const response = await fetch(url)
-      if (!response.ok) throw new Error('Kalın yazı tipi indirilemedi.')
-      return doc.embedFont(await response.arrayBuffer(), { subset: true })
-    })) as Promise<[PDFFont, PDFFont]>
-    return boldFallback
-  }
   for (const annotation of annotations) {
     if (removed.includes(annotation.page)) continue
     const page = doc.getPage(annotation.page - 1)
@@ -92,19 +86,23 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const [red, green, blue] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255)
       const lines = (annotation.text || '').split('\n')
       let preferred: PDFFont | null = null
-      if (annotation.originalFontName) {
-        if (!originalFonts.has(annotation.originalFontName)) originalFonts.set(annotation.originalFontName,
-          await originalFont(doc, page, annotation.originalFontName))
-        preferred = originalFonts.get(annotation.originalFontName) || null
-        if (preferred) {
-          const characters = new Set(preferred.getCharacterSet())
-          if ([...(annotation.text || '')].some(char => !characters.has(char.codePointAt(0)!))) preferred = null
-        }
+      if (annotation.originalText !== undefined) {
+        if (!annotation.originalFontName) throw new Error('Bu metnin orijinal fontu belirlenemedi; görünümü değiştirmeden kaydedilemiyor.')
+        const fontKey = `${annotation.page}:${annotation.originalFontName}`
+        if (!originalFonts.has(fontKey)) originalFonts.set(fontKey,
+          await (async () => {
+            const bytes = embeddedFontBytes(doc, page, annotation.originalFontName!)
+            return bytes ? doc.embedFont(bytes, { subset: true }) : null
+          })())
+        preferred = originalFonts.get(fontKey) || null
+        if (!preferred) throw new Error('Bu metnin orijinal fontu PDF içine gömülmemiş; görünümü değiştirmeden kaydedilemiyor.')
+        const characters = new Set(preferred.getCharacterSet())
+        const unsupported = [...(annotation.text || '')].find(char => !characters.has(char.codePointAt(0)!))
+        if (unsupported) throw new Error(`Orijinal font “${unsupported}” harfini içermiyor; fontu değiştirmeden kaydedilemiyor.`)
       }
-      const [fallbackLatin, fallbackExtended] = !preferred && /bold|black|semibold|demi/i.test(annotation.originalFontName || '')
-        ? await boldFonts() : [latin, extended]
-      const fallbackLatinCharacters = preferred ? latinCharacters : new Set(fallbackLatin.getCharacterSet())
-      const fallbackExtendedCharacters = preferred ? extendedCharacters : new Set(fallbackExtended.getCharacterSet())
+      const [fallbackLatin, fallbackExtended] = [latin, extended]
+      const fallbackLatinCharacters = latinCharacters
+      const fallbackExtendedCharacters = extendedCharacters
       const runs = lines.map(line => preferred ? [{ text: line, font: preferred }]
         : textRuns(line, fallbackLatin, fallbackExtended, fallbackLatinCharacters, fallbackExtendedCharacters))
       const metricsFont = preferred || fallbackLatin
