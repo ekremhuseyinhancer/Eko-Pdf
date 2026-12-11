@@ -4,6 +4,10 @@ import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PD
 import fontkit from '@pdf-lib/fontkit'
 import latinUrl from '@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff?url'
 import latinExtUrl from '@fontsource/noto-sans/files/noto-sans-latin-ext-400-normal.woff?url'
+import boldLatinUrl from '@fontsource/noto-sans/files/noto-sans-latin-700-normal.woff?url'
+import boldLatinExtUrl from '@fontsource/noto-sans/files/noto-sans-latin-ext-700-normal.woff?url'
+import dejaVuSansUrl from './assets/fonts/DejaVuSans.ttf?url'
+import dejaVuSansBoldUrl from './assets/fonts/DejaVuSans-Bold.ttf?url'
 
 export type Annotation = {
   id: number; page: number; type: 'text' | 'image' | 'cover'; x: number; y: number;
@@ -83,6 +87,15 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
   const latinCharacters = new Set(latin.getCharacterSet())
   const extendedCharacters = new Set(extended.getCharacterSet())
   const originalFonts = new Map<string, PDFFont | null>()
+  const replacementFonts = new Map<string, Promise<PDFFont>>()
+  async function replacementFont(key: string, url: string): Promise<PDFFont> {
+    if (!replacementFonts.has(key)) replacementFonts.set(key, (async () => {
+      const response = await fetch(url)
+      if (!response.ok) throw new Error('Yazı tipi indirilemedi.')
+      return doc.embedFont(await response.arrayBuffer(), { subset: true })
+    })())
+    return replacementFonts.get(key)!
+  }
   for (const annotation of annotations) {
     if (removed.includes(annotation.page)) continue
     const page = doc.getPage(annotation.page - 1)
@@ -140,14 +153,23 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
             return bytes ? doc.embedFont(bytes, { subset: true }) : null
           })())
         preferred = originalFonts.get(fontKey) || null
-        if (!preferred) throw new Error('Bu metnin orijinal fontu PDF içine gömülmemiş; görünümü değiştirmeden kaydedilemiyor.')
-        const characters = new Set(preferred.getCharacterSet())
-        const unsupported = [...(annotation.text || '')].find(char => !characters.has(char.codePointAt(0)!))
-        if (unsupported) throw new Error(`Orijinal font “${unsupported}” harfini içermiyor; fontu değiştirmeden kaydedilemiyor.`)
+        const missing = (font: PDFFont | null) => {
+          if (!font) return true
+          const characters = new Set(font.getCharacterSet())
+          return [...(annotation.text || '')].some(char => char !== '\n' && !characters.has(char.codePointAt(0)!))
+        }
+        if (missing(preferred) && /dejavusans/i.test(annotation.originalFontName)) {
+          const bold = /bold|black|semibold|demi/i.test(annotation.originalFontName)
+          preferred = await replacementFont(bold ? 'dejavu-bold' : 'dejavu', bold ? dejaVuSansBoldUrl : dejaVuSansUrl)
+        }
+        if (missing(preferred)) preferred = null
       }
-      const [fallbackLatin, fallbackExtended] = [latin, extended]
-      const fallbackLatinCharacters = latinCharacters
-      const fallbackExtendedCharacters = extendedCharacters
+      const bold = !preferred && /bold|black|semibold|demi/i.test(annotation.originalFontName || '')
+      const [fallbackLatin, fallbackExtended] = bold
+        ? [await replacementFont('noto-bold', boldLatinUrl), await replacementFont('noto-bold-ext', boldLatinExtUrl)]
+        : [latin, extended]
+      const fallbackLatinCharacters = bold ? new Set(fallbackLatin.getCharacterSet()) : latinCharacters
+      const fallbackExtendedCharacters = bold ? new Set(fallbackExtended.getCharacterSet()) : extendedCharacters
       const runs = lines.map(line => preferred ? [{ text: line, font: preferred }]
         : textRuns(line, fallbackLatin, fallbackExtended, fallbackLatinCharacters, fallbackExtendedCharacters))
       const metricsFont = preferred || fallbackLatin
