@@ -70,6 +70,9 @@ jobs:
           elif [[ -z "$APPLE_CERTIFICATE_PASSWORD" ]]; then
             echo 'APPLE_CERTIFICATE_PASSWORD is required with APPLE_CERTIFICATE.' >&2
             exit 1
+          else
+            echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE" >> "$GITHUB_ENV"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD" >> "$GITHUB_ENV"
           fi
       - name: Prepare Windows code signing certificate
         if: runner.os == 'Windows'
@@ -99,8 +102,6 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         with:
           args: ${{ matrix.args }}
           uploadWorkflowArtifacts: true
