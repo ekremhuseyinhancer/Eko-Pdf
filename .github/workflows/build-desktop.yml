@@ -115,6 +115,7 @@ jobs:
         shell: bash
         env:
           EKO_PDF_APP: src-tauri/target/${{ matrix.mac_target }}/release/bundle/macos/EKO PDF.app
+          EKO_PDF_DMG_BACKGROUND: src-tauri/images/dmg-background.png
           MAC_TARGET: ${{ matrix.mac_target }}
           MAC_ARCH: ${{ matrix.mac_arch }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -147,7 +148,7 @@ jobs:
           test -d "$mountpoint/EKO PDF.app"
           test "$(readlink "$mountpoint/Applications")" = /Applications
           test -s "$mountpoint/.DS_Store"
-          test ! -e "$mountpoint/.background.png"
+          test -s "$mountpoint/.background.png"
           test ! -e "$mountpoint/.VolumeIcon.icns"
           echo "Verified DMG: $output"
       - uses: actions/upload-artifact@v4

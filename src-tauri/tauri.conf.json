@@ -11,9 +11,10 @@
     "icon": ["icons/icon.png", "icons/icon.ico", "icons/icon.icns"],
     "macOS": {
       "dmg": {
-        "windowSize": { "width": 640, "height": 340 },
-        "appPosition": { "x": 170, "y": 170 },
-        "applicationFolderPosition": { "x": 470, "y": 170 }
+        "background": "images/dmg-background.png",
+        "windowSize": { "width": 760, "height": 460 },
+        "appPosition": { "x": 190, "y": 280 },
+        "applicationFolderPosition": { "x": 570, "y": 280 }
       }
     }
   }

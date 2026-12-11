@@ -35,27 +35,27 @@ def make_icons() -> None:
 
 def make_dmg_background() -> None:
     width, height = 760, 460
-    im = Image.new("RGB", (width, height), "#f6f3ed")
+    im = Image.new("RGB", (width, height), "#f5f2eb")
     draw = ImageDraw.Draw(im)
-    draw.rectangle((0, 0, width, 7), fill="#d77569")
-    draw.text((48, 38), "EKO PDF", font=font(13, True), fill="#233048")
-    draw.text((712, 38), "MACOS  /  KURULUM", font=font(11, True), fill="#8a7470", anchor="ra")
-    draw.line((48, 67, 712, 67), fill="#dfddd8", width=1)
-    draw.text((48, 94), "Mac'ine yerleştir.", font=font(34, True), fill="#1c2b43")
-    draw.text((48, 142), "EKO PDF simgesini Applications klasörüne sürükle.", font=font(15), fill="#5b6573")
+    draw.rounded_rectangle((48, 35, 59, 46), radius=3, fill="#c96456")
+    draw.text((70, 34), "EKO PDF", font=font(13, True), fill="#1c2b43")
+    draw.text((712, 35), "MACOS KURULUMU", font=font(11, True), fill="#7a858f", anchor="ra")
+    draw.line((48, 68, 712, 68), fill="#dedbd5", width=1)
+    draw.text((48, 94), "Mac'ine kur.", font=font(34, True), fill="#1c2b43")
+    draw.text((48, 145), "EKO PDF'yi Applications klasörüne sürükleyip bırak.", font=font(15), fill="#566577")
 
     # Finder draws the two real icons and their labels at these centers.
     for x in (190, 570):
-        draw.rounded_rectangle((x - 104, 193, x + 104, 379), radius=23,
-                               fill="#ffffff", outline="#e1e0dc", width=2)
-    draw.rounded_rectangle((323, 259, 437, 309), radius=25, fill="#fbebe7")
-    draw.line((350, 284, 408, 284), fill="#ca6458", width=5)
-    draw.line((394, 270, 409, 284), fill="#ca6458", width=5)
-    draw.line((394, 298, 409, 284), fill="#ca6458", width=5)
+        draw.rounded_rectangle((x - 103, 193, x + 103, 377), radius=21,
+                               fill="#ffffff", outline="#dedfdd", width=2)
+    draw.rounded_rectangle((325, 257, 435, 313), radius=28, fill="#c96456")
+    draw.line((348, 285, 406, 285), fill="#ffffff", width=6)
+    draw.line((391, 270, 407, 285), fill="#ffffff", width=6)
+    draw.line((391, 300, 407, 285), fill="#ffffff", width=6)
 
-    draw.line((48, 410, 712, 410), fill="#dfddd8", width=1)
-    draw.text((48, 428), "PDF'lerini kendi bilgisayarında düzenle.", font=font(12), fill="#6e7885")
-    draw.text((712, 428), "eko pdf  ·  v0.1.2", font=font(12, True), fill="#b25e57", anchor="ra")
+    draw.line((48, 409, 712, 409), fill="#dedbd5", width=1)
+    draw.text((48, 429), "Kurulumdan sonra Uygulamalar'dan aç.", font=font(12), fill="#667486")
+    draw.text((712, 429), "EKO PDF  /  v0.1.2", font=font(11, True), fill="#b25e57", anchor="ra")
     im.save(DMG)
 
 
