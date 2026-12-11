@@ -119,13 +119,14 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const fontHeight = metricsFont.heightAtSize(1)
       const fontDescent = fontHeight - metricsFont.heightAtSize(1, { descender: false })
       const size = annotation.size || 16
+      const firstBaselineY = annotation.baseline !== undefined && annotation.originalText !== undefined
+        ? (1 - annotation.y - (annotation.baseline - (annotation.sourceY ?? annotation.y))
+          * size / (annotation.sourceSize || size)) * height
+        : (1 - annotation.y) * height - size * (fontHeight - fontDescent)
       runs.forEach((line, index) => {
         let offset = 0
         for (const run of line) {
-          page.drawText(run.text, { x: x + offset, y: (annotation.baseline !== undefined && annotation.originalText !== undefined
-            ? (1 - annotation.y - (annotation.baseline - (annotation.sourceY ?? annotation.y))
-              * size / (annotation.sourceSize || size)) * height : y + size * fontDescent)
-            + size * (lines.length - index - 1) * fontHeight,
+          page.drawText(run.text, { x: x + offset, y: firstBaselineY - size * index * fontHeight,
             size, font: run.font, color: rgb(red, green, blue) })
           offset += run.font.widthOfTextAtSize(run.text, size)
         }
