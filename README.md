@@ -1,8 +1,12 @@
 # EKO PDF
 
-Tauri v2, Rust, Vue 3 ve PDF.js ile yerel PDF düzenleyici. Docker içinde gerçek Linux masaüstü uygulaması Xvfb ve noVNC üzerinden görüntülenir. Bir web sunucusu veya belge veritabanı yoktur.
+Tauri v2, Rust, Vue 3 ve PDF.js ile yerel PDF düzenleyici. Docker içinde gerçek Linux masaüstü uygulaması Xvfb ve noVNC üzerinden görüntülenir. Ayrıca GitHub Pages üzerinde yalnızca tarayıcıda çalışan bir web editörü vardır; belge veritabanı veya PDF yükleme API'si yoktur.
 
-Kullanıcılar için [indirme sayfası](https://ekremhuseyinhancer.github.io/Eko-Pdf/) Mac ve Windows kurulum dosyalarına yönlendirir. Sayfa statiktir; PDF dosyaları bu sayfaya yüklenmez.
+Kullanıcılar [web editörünü](https://ekremhuseyinhancer.github.io/Eko-Pdf/editor/) kurulum yapmadan açabilir. [Ana sayfa](https://ekremhuseyinhancer.github.io/Eko-Pdf/) masaüstü indirmelerine de yönlendirir. PDF dosyaları tarayıcıda işlenir, sunucuya gönderilmez.
+
+Web editörü PDF.js ile görüntüler, pdf-lib ile yeni PDF indirir: yazı ve PNG/JPEG ekleme, beyaz alan, mevcut yazıya görsel kaplama, katman taşıma, sayfa silme ve geri alma. Tarayıcı indirme klasörünü yönetir; kaydetme farklı adla yeni dosya indirir. PDF akışlarını yeniden paketleme seçeneği dosya boyutunu her zaman azaltmaz ve görselleri yeniden kodlamaz. Mevcut yazının üzerine yapılan kaplama güvenli redaksiyon değildir, eski metin PDF içinde kalır. Düzenlenen katmanlar PDF'ye gömülür, sonradan ayrı katman olarak açılmaz. Masaüstü uygulamanın Rust motoru daha kapsamlı özellikler içerir.
+
+Web sürümünü üretmek için `npm install && npm run build:web` çalıştırın. Statik çıktı `docs/editor/` dizinine yazılır; GitHub Pages `docs/` kökünden yayımlanır.
 
 Adım adım [Türkçe kullanım kılavuzu](https://ekremhuseyinhancer.github.io/Eko-Pdf/kullanim.html) PDF açma, metin/görsel düzenleme, isteğe bağlı küçültme, kayıt klasörü, Docker dosya yolları ve kısayolları anlatır. [English](https://ekremhuseyinhancer.github.io/Eko-Pdf/guide.html) ve [Español](https://ekremhuseyinhancer.github.io/Eko-Pdf/guia.html) sürümleri de vardır. Site sayfalarını `python3 scripts/build-site.py` ve `python3 scripts/build-guide.py` ile yeniden üretin.
 
