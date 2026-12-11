@@ -160,7 +160,7 @@ async function render() {
     textHits.value = content.items.filter(item => 'str' in item && item.str.trim()).map(item => {
       if (!('str' in item)) throw new Error('Metin öğesi bulunamadı')
       const matrix = pdfjs.Util.transform(viewport.transform, item.transform)
-      const height = Math.max(8, item.height * zoom.value)
+      const height = Math.max(8, Math.hypot(matrix[2], matrix[3]))
       const occurrence = occurrences.get(item.str) ?? 0
       occurrences.set(item.str, occurrence + 1)
       return { page: page.value, x: matrix[4] / viewport.width, y: (matrix[5] - height) / viewport.height, width: Math.max(12, item.width * zoom.value) / viewport.width, height: height / viewport.height, size: height / zoom.value, text: item.str, occurrence, fontFamily: content.styles[item.fontName]?.fontFamily }
@@ -229,7 +229,8 @@ function startDrag(event: PointerEvent, edit: Edit, resize = false) {
   beginEdit()
   selected.value = edit.id
   drag.value = { id: edit.id, startX: event.clientX, startY: event.clientY, x: edit.x, y: edit.y, width: edit.width, height: edit.height, resize }
-  ;(event.target as HTMLElement).setPointerCapture(event.pointerId)
+  const element = (event.currentTarget as HTMLElement).closest<HTMLElement>('.pdf-edit')
+  element?.setPointerCapture(event.pointerId)
 }
 function moveDrag(event: PointerEvent) {
   if (!drag.value) return
@@ -366,12 +367,12 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
         <div ref="scrollHost" class="min-h-0 flex-1 overflow-auto p-8"><div v-if="pdf" ref="pageHost" class="relative mx-auto bg-white shadow-[0_12px_50px_rgba(19,39,72,.16)]" :style="{ width: pageWidth + 'px', height: pageHeight + 'px' }" @click="onPageClick"><canvas ref="canvas" class="block" />
           <div v-if="guides.x !== undefined" class="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-fuchsia-500" :style="{ left: guides.x * 100 + '%' }" /><div v-if="guides.y !== undefined" class="pointer-events-none absolute left-0 right-0 z-30 h-px bg-fuchsia-500" :style="{ top: guides.y * 100 + '%' }" />
           <button v-for="hit in textHits.filter(h => h.page === page)" :key="`${hit.page}-${hit.occurrence}-${hit.text}`" class="absolute border border-transparent p-0 text-left hover:rounded hover:border-blue-500 hover:bg-blue-100/20" :class="tool === 'select' || tool === 'editText' ? 'cursor-text' : 'pointer-events-none'" :style="{ left: hit.x * 100 + '%', top: hit.y * 100 + '%', width: hit.width * 100 + '%', height: hit.height * 100 + '%' }" :title="`Düzenle: ${hit.text}`" @click="selectExisting(hit, $event)" />
-          <div v-for="e in currentEdits" :key="e.id" class="absolute select-none overflow-visible border" :class="selected === e.id ? 'border-blue-500' : 'border-transparent hover:border-blue-300'" :style="{ left: e.x * 100 + '%', top: e.y * 100 + '%', width: e.width * 100 + '%', height: e.height * 100 + '%', cursor: e.kind === 'replaceText' ? 'text' : 'move' }" @pointerdown="e.kind !== 'replaceText' && startDrag($event, e)" @pointermove="moveDrag" @pointerup="endDrag" @click.stop="selected = e.id" @contextmenu.prevent.stop="selected = e.id; contextMenu = { x: $event.clientX, y: $event.clientY, id: e.id }">
-            <span v-if="e.kind === 'replaceText'" class="block w-max min-w-full whitespace-nowrap bg-white" :style="{ fontSize: e.size * zoom + 'px', fontFamily: e.fontFamily, lineHeight: 1.1 }">{{ e.text }}</span>
+          <div v-for="e in currentEdits" :key="e.id" class="pdf-edit absolute select-none overflow-visible border" :class="selected === e.id ? 'border-blue-500' : 'border-transparent hover:border-blue-300'" :style="{ left: e.x * 100 + '%', top: e.y * 100 + '%', width: e.width * 100 + '%', height: e.height * 100 + '%', cursor: e.kind === 'replaceText' ? 'text' : 'move' }" @pointerdown="e.kind !== 'replaceText' && startDrag($event, e)" @pointermove="moveDrag" @pointerup="endDrag" @click.stop="selected = e.id" @contextmenu.prevent.stop="selected = e.id; contextMenu = { x: $event.clientX, y: $event.clientY, id: e.id }">
+            <span v-if="e.kind === 'replaceText'" class="block h-full w-full overflow-hidden whitespace-nowrap" :class="e.text !== e.original ? 'bg-white' : 'bg-transparent'" :style="{ fontSize: Math.min(e.size * zoom, e.height * pageHeight / 1.1) + 'px', fontFamily: e.fontFamily, lineHeight: 1.1 }">{{ e.text !== e.original ? e.text : '' }}</span>
             <span v-else-if="e.kind === 'text'" class="block whitespace-pre-line" :style="{ fontSize: e.size * zoom + 'px', fontFamily: e.fontFamily, color: e.color, lineHeight: 1.25, fontWeight: e.bold ? 'bold' : 'normal', fontStyle: e.italic ? 'italic' : 'normal', textDecoration: e.underline ? 'underline' : 'none' }">{{ e.text }}</span>
             <img v-else-if="e.kind === 'image'" :src="'data:image/png;base64,' + e.data" class="h-full w-full object-fill" draggable="false" />
             <div v-else class="h-full w-full bg-white" />
-            <div v-if="selected === e.id && e.kind !== 'replaceText'" class="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-blue-600" @pointerdown.stop="startDrag($event, e, true)" @pointermove.stop="moveDrag" @pointerup.stop="endDrag" />
+            <div v-if="selected === e.id && e.kind !== 'replaceText'" class="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-blue-600" @pointerdown.stop="startDrag($event, e, true)" @click.stop="selected = e.id" />
           </div>
         </div><div v-else class="mx-auto mt-[12vh] max-w-md rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm"><div class="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-50 text-blue-600"><FilePlus2 :size="32" /></div><h2 class="text-xl font-bold">PDF dosyanızı açın</h2><p class="mt-2 text-sm leading-6 text-slate-500">Metin, görsel, imza ve kaşe ekleyin. Düzenlediğiniz belgeyi yeni bir PDF olarak kaydedin.</p><button class="mt-6 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white" @click="openPdf">PDF Aç</button></div></div>
       </main>

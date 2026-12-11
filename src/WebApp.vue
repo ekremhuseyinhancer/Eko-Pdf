@@ -7,7 +7,7 @@ import { exportPdf, type Annotation } from './web-pdf'
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, FilePlus2, FolderOpen, ImagePlus, Layers, MousePointer2, Redo2, Trash2, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-vue-next'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
-type TextHit = { text: string; x: number; y: number; width: number; height: number; size: number }
+type TextHit = { text: string; x: number; y: number; width: number; height: number; size: number; fontFamily?: string }
 const fileInput = ref<HTMLInputElement | null>(null)
 const imageInput = ref<HTMLInputElement | null>(null)
 const canvas = ref<HTMLCanvasElement | null>(null)
@@ -33,7 +33,7 @@ const active = computed(() => annotations.value.find(a => a.id === selected.valu
 const annotationsOnPage = computed(() => annotations.value.filter(a => a.page === page.value))
 let nextId = 1
 let renderJob: pdfjs.RenderTask | null = null
-let drag: { id: number; x: number; y: number; startX: number; startY: number } | null = null
+let drag: { id: number; x: number; y: number; width: number; height: number; startX: number; startY: number; resize: boolean } | null = null
 
 function remember() {
   history.value.push({ annotations: copyAnnotations(), removed: [...removed.value] })
@@ -91,10 +91,14 @@ async function render() {
     textHits.value = content.items.filter(item => 'str' in item && item.str.trim()).map(item => {
       if (!('str' in item)) throw new Error('Metin okunamadı')
       const transform = pdfjs.Util.transform(viewport.transform, item.transform)
-      const height = Math.max(9, item.height * zoom.value)
-      return { text: item.str, x: transform[4] / viewport.width, y: (transform[5] - height) / viewport.height,
+      const size = Math.hypot(transform[2], transform[3])
+      const style = content.styles[item.fontName]
+      const top = transform[5] - size * (style?.ascent ?? 0.9)
+      const bottom = transform[5] - size * (style?.descent ?? -0.25)
+      const height = Math.max(9, bottom - top)
+      return { text: item.str, x: transform[4] / viewport.width, y: top / viewport.height,
         width: Math.max(12, item.width * zoom.value) / viewport.width, height: height / viewport.height,
-        size: Math.max(8, item.height) }
+        size: size / zoom.value, fontFamily: style?.fontFamily }
     })
   } catch (e) { if (!(e instanceof Error && e.name === 'RenderingCancelledException')) error.value = String(e) }
 }
@@ -102,13 +106,52 @@ watch([page, zoom], () => { nextTick(render) })
 function selectExisting(hit: TextHit, event: MouseEvent) {
   if (tool.value !== 'select') return
   event.stopPropagation()
+  const existing = annotations.value.find(item => item.page === page.value && item.type === 'text'
+    && item.originalText === hit.text && Math.abs(item.x - hit.x) < .0001 && Math.abs(item.y - hit.y) < .0001)
+  if (existing) { selected.value = existing.id; return }
   remember()
   const id = nextId++
-  // A white mask changes appearance but does not securely erase the original text.
-  annotations.value.push({ id: nextId++, page: page.value, type: 'cover', x: hit.x, y: hit.y, width: Math.min(1 - hit.x, hit.width + .01), height: hit.height + .007 })
-  annotations.value.push({ id, page: page.value, type: 'text', x: hit.x, y: hit.y, width: Math.max(hit.width + .08, .22), height: Math.max(hit.height + .018, .045), text: hit.text, size: Math.round(hit.size) })
+  const following = textHits.value.filter(other => other !== hit && other.x > hit.x
+    && Math.abs(other.y - hit.y) < hit.height / 2).reduce((nearest, other) => Math.min(nearest, other.x), 1)
+  const available = Math.min(1 - hit.x, Math.max(hit.width, .22), following - hit.x - 3 / (canvas.value?.clientWidth || 595))
+  annotations.value.push({ id, page: page.value, type: 'text', x: hit.x, y: hit.y,
+    width: Math.max(hit.width, available), sourceWidth: hit.width, height: hit.height,
+    text: hit.text, originalText: hit.text, size: hit.size, fontFamily: hit.fontFamily,
+    color: sampleTextColor(hit) })
   selected.value = id
   message.value = 'Metni sağdan düzenle. Orijinal metin PDF içinde kalır; gizli bilgi silmek için kullanma.'
+}
+function sampleTextColor(hit: TextHit) {
+  const target = canvas.value
+  const context = target?.getContext('2d')
+  if (!target || !context) return '#18243a'
+  const ratio = target.width / target.clientWidth
+  const x = Math.max(0, Math.floor(hit.x * target.width))
+  const y = Math.max(0, Math.floor(hit.y * target.height))
+  const width = Math.min(target.width - x, Math.ceil(hit.width * target.clientWidth * ratio))
+  const height = Math.min(target.height - y, Math.ceil(hit.height * target.clientHeight * ratio))
+  if (!width || !height) return '#18243a'
+  const pixels = context.getImageData(x, y, width, height).data
+  const colors = new Map<string, number>()
+  for (let index = 0; index < pixels.length; index += 4) {
+    const red = pixels[index], green = pixels[index + 1], blue = pixels[index + 2]
+    if (Math.max(red, green, blue) - Math.min(red, green, blue) < 45 || Math.max(red, green, blue) < 55) continue
+    const key = [red, green, blue].map(channel => Math.round(channel / 16) * 16)
+      .map(channel => Math.min(255, channel).toString(16).padStart(2, '0')).join('')
+    colors.set(key, (colors.get(key) || 0) + 1)
+  }
+  const dominant = [...colors].sort((a, b) => b[1] - a[1])[0]
+  return dominant ? `#${dominant[0]}` : '#18243a'
+}
+function replacementSize(item: Annotation) {
+  const size = Math.min((item.size || 16) * zoom.value,
+    item.originalText !== undefined && canvas.value ? item.height * canvas.value.clientHeight / 1.362 : Infinity)
+  if (item.originalText === undefined || !canvas.value) return size
+  const context = canvas.value.getContext('2d')
+  if (!context) return size
+  context.font = `${size}px "Eko PDF Noto Latin", "Eko PDF Noto Ext", sans-serif`
+  const width = context.measureText(item.text || ' ').width
+  return Math.min(size, Math.max(1, (item.width * canvas.value.clientWidth - 2) / Math.max(width, 1) * size))
 }
 function place(event: MouseEvent) {
   if (tool.value === 'select') { selected.value = null; return }
@@ -132,19 +175,28 @@ async function readImage(event: Event) {
   message.value = 'Görseli yerleştirmek için sayfaya tıkla.'
   ;(event.target as HTMLInputElement).value = ''
 }
-function beginDrag(event: PointerEvent, annotation: Annotation) {
+function beginDrag(event: PointerEvent, annotation: Annotation, resize = false) {
   event.stopPropagation(); selected.value = annotation.id; remember()
-  drag = { id: annotation.id, x: annotation.x, y: annotation.y, startX: event.clientX, startY: event.clientY }
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+  drag = { id: annotation.id, x: annotation.x, y: annotation.y, width: annotation.width, height: annotation.height, startX: event.clientX, startY: event.clientY, resize }
+  const element = (event.currentTarget as HTMLElement).closest<HTMLElement>('.web-annotation')
+  element?.setPointerCapture(event.pointerId)
 }
 function moveDrag(event: PointerEvent) {
   if (!drag || !canvas.value) return
   const annotation = annotations.value.find(a => a.id === drag!.id)
   if (!annotation) return
   const bounds = canvas.value.getBoundingClientRect()
-  annotation.x = Math.max(0, Math.min(1 - annotation.width, drag.x + (event.clientX - drag.startX) / bounds.width))
-  annotation.y = Math.max(0, Math.min(1 - annotation.height, drag.y + (event.clientY - drag.startY) / bounds.height))
+  const dx = (event.clientX - drag.startX) / bounds.width
+  const dy = (event.clientY - drag.startY) / bounds.height
+  if (drag.resize) {
+    annotation.width = Math.max(.01, Math.min(1 - annotation.x, drag.width + dx))
+    annotation.height = Math.max(.01, Math.min(1 - annotation.y, drag.height + dy))
+  } else {
+    annotation.x = Math.max(0, Math.min(1 - annotation.width, drag.x + dx))
+    annotation.y = Math.max(0, Math.min(1 - annotation.height, drag.y + dy))
+  }
 }
+function endDrag() { drag = null }
 function deleteSelected() { if (selected.value === null) return; remember(); annotations.value = annotations.value.filter(a => a.id !== selected.value); selected.value = null }
 function deletePage() {
   if (visiblePages.value.length < 2) return
@@ -183,11 +235,14 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeys); document.
     <div class="web-status" :class="{ issue: error }">{{ error || message }}</div>
     <div class="web-layout"><aside class="web-pages"><div class="web-panel-heading">SAYFALAR <span>{{ visiblePages.length }}</span></div><template v-if="document"><button v-for="n in visiblePages" :key="n" class="web-page-thumb" :class="{ current: page === n }" @click="page = n"><span class="web-mini-page"><i></i><i></i><i></i></span>Sayfa {{ n }}</button><button class="web-delete-page" :disabled="visiblePages.length < 2" @click="deletePage"><Trash2 :size="15" /> Sayfayı sil</button></template></aside>
       <main class="web-stage"><div v-if="!document" class="web-empty"><div class="web-empty-icon"><img :src="logo" alt=""></div><span>HER ŞEY TARAYICINDA KALIR</span><h1>PDF’ni aç.<br>İstediğin gibi düzenle.</h1><p>Dosyan sunucuya gönderilmez. Düzenlemeyi bitirdiğinde yeni PDF’yi bilgisayarına indir.</p><button class="web-primary" @click="filePicker"><FolderOpen :size="18" /> Bilgisayarımdan PDF seç</button><small>PDF dosyaları · en fazla 75 MB</small></div>
-        <template v-else><div class="web-page-navigation"><button :disabled="visiblePages.indexOf(page) <= 0" @click="page = visiblePages[visiblePages.indexOf(page) - 1]"><ChevronLeft :size="19" /></button><span>{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="visiblePages.indexOf(page) >= visiblePages.length - 1" @click="page = visiblePages[visiblePages.indexOf(page) + 1]"><ChevronRight :size="19" /></button><strong>{{ name }}</strong></div><div class="web-scroll"><div class="web-paper" :class="{ placing: tool !== 'select' }" @click="place"><canvas ref="canvas"></canvas><div class="web-overlay"><button v-for="(hit, index) in textHits" :key="index" class="web-text-hit" :style="{ left: `${hit.x * 100}%`, top: `${hit.y * 100}%`, width: `${hit.width * 100}%`, height: `${hit.height * 100}%` }" :title="`Metni düzenle: ${hit.text}`" @click="selectExisting(hit, $event)"></button><div v-for="item in annotationsOnPage" :key="item.id" class="web-annotation" :class="[item.type, { selected: selected === item.id }]" :style="{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.width * 100}%`, height: `${item.height * 100}%` }" @click.stop="selected = item.id" @pointerdown="beginDrag($event, item)" @pointermove="moveDrag" @pointerup="drag = null" @pointercancel="drag = null"><template v-if="item.type === 'text'">{{ item.text }}</template><img v-else-if="item.type === 'image' && item.data" :src="imageUrl(item.data)" alt="Eklenen görsel"><span v-else></span></div></div></div></div></template></main>
+        <template v-else><div class="web-page-navigation"><button :disabled="visiblePages.indexOf(page) <= 0" @click="page = visiblePages[visiblePages.indexOf(page) - 1]"><ChevronLeft :size="19" /></button><span>{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="visiblePages.indexOf(page) >= visiblePages.length - 1" @click="page = visiblePages[visiblePages.indexOf(page) + 1]"><ChevronRight :size="19" /></button><strong>{{ name }}</strong></div><div class="web-scroll"><div class="web-paper" :class="{ placing: tool !== 'select' }" @click="place"><canvas ref="canvas"></canvas><div class="web-overlay"><button v-for="(hit, index) in textHits" :key="index" class="web-text-hit" :style="{ left: `${hit.x * 100}%`, top: `${hit.y * 100}%`, width: `${hit.width * 100}%`, height: `${hit.height * 100}%` }" :title="`Metni düzenle: ${hit.text}`" @click="selectExisting(hit, $event)"></button><div v-for="item in annotationsOnPage" :key="item.id" class="web-annotation" :class="[item.type, { selected: selected === item.id, replacement: item.originalText !== undefined, unchanged: item.originalText !== undefined && item.text === item.originalText }]" :style="{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.width * 100}%`, height: `${item.height * 100}%` }" @click.stop="selected = item.id" @pointerdown="item.originalText === undefined && beginDrag($event, item)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"><template v-if="item.type === 'text' && item.originalText !== undefined"><template v-if="item.text !== item.originalText"><span class="web-replacement-mask" :style="{ width: `${(item.sourceWidth ?? item.width) / item.width * 100}%` }"></span><span class="web-replacement-text" :style="{ fontSize: `${replacementSize(item)}px`, color: item.color }">{{ item.text }}</span></template></template><template v-else-if="item.type === 'text'">{{ item.text }}</template><img v-else-if="item.type === 'image' && item.data" :src="imageUrl(item.data)" alt="Eklenen görsel"><span v-else></span><span v-if="selected === item.id && item.originalText === undefined" class="web-resize-handle" title="Boyutlandır" @pointerdown.stop="beginDrag($event, item, true)" @click.stop="selected = item.id"></span></div></div></div></div></template></main>
       <aside class="web-properties"><div class="web-panel-heading"><Layers :size="15" /> KATMANLAR</div><template v-if="document"><button v-for="item in annotationsOnPage.slice().reverse()" :key="item.id" class="web-layer" :class="{ current: selected === item.id }" @click="selected = item.id">{{ item.type === 'text' ? 'T' : item.type === 'image' ? '▧' : '□' }} <span>{{ item.type === 'text' ? item.text || 'Metin' : item.type === 'image' ? 'Görsel' : 'Beyaz alan' }}</span></button><div class="web-layer muted">▤ <span>PDF sayfası</span></div><div class="web-properties-title">ÖZELLİKLER</div><template v-if="active"><label v-if="active.type === 'text'">Metin<textarea v-model="active.text" rows="4" @focus="remember"></textarea></label><label v-if="active.type === 'text'">Boyut (pt)<input v-model.number="active.size" type="number" min="6" max="96" @focus="remember"></label><label v-if="active.type === 'text'">Renk<input v-model="active.color" type="color" @focus="remember"></label><label>Genişlik (%)<input v-model.number="active.width" type="number" min=".02" max="1" step=".01" @focus="remember"></label><label>Yükseklik (%)<input v-model.number="active.height" type="number" min=".02" max="1" step=".01" @focus="remember"></label><button class="web-remove" @click="deleteSelected"><Trash2 :size="16" /> Katmanı sil</button></template><p v-else class="web-hint">Bir katman seç veya PDF üzerindeki metne tıkla.</p><div class="web-properties-title">KAYDETME</div><label class="web-checkbox"><input v-model="compact" type="checkbox"> Küçük dosyayı tercih et</label><p class="web-hint">Küçültme her PDF’de dosya boyutunu azaltmayabilir. Gizli bilgileri kaldırmak için beyaz alan kullanma.</p></template></aside></div>
   </div>
 </template>
 
 <style scoped>
+@font-face{font-family:"Eko PDF Noto Latin";src:url("@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff") format("woff");font-weight:400;font-display:swap}
+@font-face{font-family:"Eko PDF Noto Ext";src:url("@fontsource/noto-sans/files/noto-sans-latin-ext-400-normal.woff") format("woff");font-weight:400;font-display:swap}
 .web-editor{height:100dvh;min-height:620px;display:flex;flex-direction:column;color:#1a283e;background:#f2f4f7;font-family:Inter,system-ui,-apple-system,sans-serif}.hidden{display:none}.web-header{height:70px;background:#fff;border-bottom:1px solid #e1e5eb;display:flex;align-items:center;justify-content:space-between;padding:0 28px;gap:20px}.web-back{display:flex;align-items:center;gap:8px;color:#68778b;text-decoration:none;font-size:13px}.web-brand{display:flex;align-items:center;gap:9px}.web-brand img{width:35px;height:35px;object-fit:contain}.web-brand strong{font-size:17px;letter-spacing:-.05em}.web-brand strong span{color:#d86b62}.web-brand small{color:#94a0ad;font-size:11px;border-left:1px solid #d9dfe6;padding-left:12px;margin-left:5px}.web-head-actions,.web-tool-group{display:flex;align-items:center;gap:8px}.web-header button,.web-toolbar button,.web-empty button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:9px;padding:10px 15px;font-weight:650;font-size:13px}.web-primary{background:#d9675c;color:#fff;box-shadow:0 5px 16px #d9675c22}.web-primary:hover{background:#c6554a}.web-light{color:#27374e;background:#f3f5f8}.web-toolbar{height:54px;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 20px;border-bottom:1px solid #e1e5eb}.web-toolbar button{background:transparent;color:#5e6d80;padding:8px 11px}.web-toolbar button.current{background:#fff0ed;color:#b64e46}.web-toolbar button:hover{background:#f1f3f7}.web-divider{height:22px;border-left:1px solid #e2e6eb;margin:0 5px}.web-zoom{min-width:42px;text-align:center;color:#657488;font-size:12px}.web-status{height:34px;padding:8px 25px;background:#e9f0f8;color:#455e7d;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.web-status.issue{background:#fff0eb;color:#b64636}.web-layout{display:grid;grid-template-columns:174px minmax(0,1fr) 250px;min-height:0;flex:1}.web-pages,.web-properties{background:#fff;overflow:auto;padding:20px 16px}.web-pages{border-right:1px solid #e1e5eb}.web-properties{border-left:1px solid #e1e5eb}.web-panel-heading{font-size:11px;font-weight:800;letter-spacing:.13em;color:#8b98a8;display:flex;align-items:center;gap:8px;margin-bottom:20px}.web-panel-heading span{margin-left:auto}.web-page-thumb{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%;padding:10px;border:1px solid transparent;background:transparent;color:#53647a;border-radius:10px;font-size:12px;margin-bottom:8px}.web-page-thumb.current{border-color:#d76f65;background:#fff6f4;color:#26374c}.web-mini-page{width:70px;height:92px;background:#fff;box-shadow:0 2px 10px #17243a18;border:1px solid #e5e8ec;padding:18px 11px;display:flex;flex-direction:column;gap:7px}.web-mini-page i{display:block;height:3px;background:#d5dce5}.web-mini-page i:nth-child(2){width:75%}.web-mini-page i:nth-child(3){width:90%}.web-delete-page,.web-remove{display:flex;align-items:center;gap:7px;border:0;background:transparent;color:#a85149;font-size:12px;margin:18px auto}.web-stage{min-width:0;display:flex;flex-direction:column;background:#edf0f5;overflow:hidden}.web-empty{margin:auto;max-width:460px;padding:35px;text-align:center}.web-empty-icon{width:90px;height:90px;margin:0 auto 30px;border-radius:24px;background:#fff;display:grid;place-items:center;box-shadow:0 15px 35px #16263d15}.web-empty-icon img{width:63px}.web-empty>span{font-size:11px;letter-spacing:.16em;color:#c55f57;font-weight:800}.web-empty h1{font-size:clamp(30px,4vw,48px);line-height:1.13;letter-spacing:-.06em;margin:15px 0}.web-empty p{color:#68788a;line-height:1.7;margin-bottom:25px}.web-empty small{display:block;color:#9ba7b5;margin-top:17px}.web-page-navigation{height:47px;display:flex;align-items:center;justify-content:center;gap:7px;background:#fff;border-bottom:1px solid #e1e5eb;position:relative;font-size:12px}.web-page-navigation button{border:0;background:transparent;color:#6b7a8e}.web-page-navigation strong{position:absolute;right:20px;max-width:30%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#7b8998;font-weight:500}.web-scroll{overflow:auto;flex:1;padding:30px 40px}.web-paper{position:relative;width:fit-content;margin:0 auto;background:#fff;box-shadow:0 8px 35px #293a551c}.web-paper.placing{cursor:crosshair}.web-paper canvas{display:block}.web-overlay{position:absolute;inset:0}.web-text-hit{position:absolute;background:transparent;border:0;padding:0;cursor:text}.web-text-hit:hover{outline:1px solid #6d9ed4;background:#80b4ef20}.web-annotation{position:absolute;cursor:move;border:1px dashed transparent;white-space:pre-wrap;overflow:hidden;font-size:16px;line-height:1.2;touch-action:none}.web-annotation.text{padding:1px;color:#18243a}.web-annotation.cover{background:#fff}.web-annotation.image img{width:100%;height:100%;object-fit:fill}.web-annotation.selected{border:1px solid #3978cf;outline:3px solid #3978cf20}.web-annotation.selected:after{content:'';position:absolute;right:0;bottom:0;width:7px;height:7px;background:#3978cf}.web-layer{width:100%;text-align:left;display:flex;gap:10px;align-items:center;padding:10px 9px;border:0;border-radius:8px;background:#fff;color:#627389;font-size:12px}.web-layer span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.web-layer.current{background:#eff4ff;color:#315da7}.web-layer.muted{opacity:.6}.web-properties-title{border-top:1px solid #e7eaf0;padding-top:19px;margin:22px 0 14px;color:#8995a6;font-size:11px;font-weight:800;letter-spacing:.12em}.web-properties label{display:block;color:#637287;font-size:12px;margin:12px 0}.web-properties textarea,.web-properties input[type=number]{display:block;width:100%;border:1px solid #dce2ea;border-radius:7px;padding:8px;margin-top:6px;color:#23334a;background:#fff}.web-properties input[type=color]{display:block;margin-top:6px;width:44px;height:30px;border:0}.web-hint{font-size:12px;line-height:1.6;color:#8996a5}.web-checkbox{display:flex!important;gap:8px;align-items:center}.web-checkbox input{accent-color:#d9675c}@media(max-width:850px){.web-layout{grid-template-columns:minmax(0,1fr) 210px}.web-pages{display:none}.web-brand small,.web-back{display:none}.web-toolbar{overflow-x:auto;gap:15px}.web-toolbar button{white-space:nowrap}.web-scroll{padding:15px}.web-header{padding:0 12px}}@media(max-width:580px){.web-layout{grid-template-columns:1fr}.web-properties{display:none}.web-brand strong{font-size:14px}.web-header button{padding:8px!important;font-size:11px}.web-toolbar{height:50px}.web-toolbar button{font-size:11px;padding:6px}.web-zoom{display:none}}
+.web-annotation.replacement{padding:0;white-space:nowrap;overflow:visible;line-height:1;cursor:text}.web-annotation.replacement.unchanged{background:transparent}.web-replacement-text{display:block;position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;white-space:nowrap;background:transparent;color:#18243a;font-family:"Eko PDF Noto Latin","Eko PDF Noto Ext",sans-serif;line-height:1.1}.web-replacement-mask{position:absolute;left:0;top:0;height:100%;background:#fff}.web-resize-handle{position:absolute;z-index:2;right:-5px;bottom:-5px;width:12px;height:12px;background:#3978cf;border:1px solid #fff;border-radius:2px;cursor:nwse-resize;touch-action:none}.web-annotation.selected{overflow:visible}.web-annotation.selected:after{display:none}
 </style>
