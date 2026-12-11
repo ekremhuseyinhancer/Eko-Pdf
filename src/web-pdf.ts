@@ -7,7 +7,8 @@ export type Annotation = {
   id: number; page: number; type: 'text' | 'image' | 'cover'; x: number; y: number;
   width: number; height: number; text?: string; size?: number; color?: string; data?: Uint8Array;
   originalText?: string; sourceX?: number; sourceY?: number; sourceWidth?: number; sourceHeight?: number;
-  sourceSize?: number; sourceColor?: string; fontFamily?: string; originalFontName?: string; baseline?: number;
+  sourceSize?: number; sourceColor?: string; fontFamily?: string; originalFontName?: string;
+  previewFontId?: string; baseline?: number;
 }
 
 export function replacementChanged(item: Annotation): boolean {
@@ -50,11 +51,6 @@ function embeddedFontBytes(doc: PDFDocument, page: ReturnType<PDFDocument['getPa
     catch { return null }
   }
   return null
-}
-
-export async function originalFontBytes(source: Uint8Array, pageNumber: number, name: string): Promise<Uint8Array | null> {
-  const doc = await PDFDocument.load(source.slice(), { updateMetadata: false })
-  return embeddedFontBytes(doc, doc.getPage(pageNumber - 1), name)
 }
 
 export async function exportPdf(source: Uint8Array, annotations: Annotation[], removed: number[], compact: boolean): Promise<Uint8Array> {
