@@ -16,6 +16,7 @@ jobs:
     outputs:
       id: ${{ steps.draft.outputs.id }}
     steps:
+      - uses: actions/checkout@v4
       - id: draft
         if: github.ref_type == 'tag'
         env:
@@ -25,8 +26,12 @@ jobs:
           set -euo pipefail
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)
           if [[ -z "$id" ]]; then
+            # Release notes for the tag live in packaging/release-notes/<tag>.md when written.
+            body="Bu sürümde neler değişti: https://ekremhuseyinhancer.github.io/Eko-Pdf/yama-notlari.html"
+            notes="packaging/release-notes/${TAG}.md"
+            if [[ -s "$notes" ]]; then body="$(cat "$notes")"$'\n\n'"$body"; fi
             id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f name="EKO PDF ${TAG#v} (Önizleme)" -F draft=true \
-              -f body="Bu sürümde neler değişti: https://ekremhuseyinhancer.github.io/Eko-Pdf/yama-notlari.html" --jq .id)
+              -f body="$body" --jq .id)
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
