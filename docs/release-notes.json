@@ -1,0 +1,63 @@
+[
+  {
+    "version": "0.1.3",
+    "date": "2026-12-16",
+    "title": "Yazı düzenlemede font, kalınlık ve renk korunuyor",
+    "sections": [
+      {
+        "title": "Yeni",
+        "items": [
+          "Masaüstü uygulaması açılışta yeni sürüm olup olmadığını kontrol eder. Yeni sürüm varsa üst çubukta “Güncelleme var” düğmesi çıkar; yama notlarını okuyup “Güncelle”ye bastığında indirilip kurulur. Microsoft Store sürümünü Store günceller.",
+          "Web editörü: kurulum gerektirmeden PDF’yi tarayıcıda düzenleyebilirsin. Dosya sunucuya yüklenmez.",
+          "Arka plan rengi ve sayfadan renk seçme (damlalık) aracı eklendi."
+        ]
+      },
+      {
+        "title": "Düzeltmeler",
+        "items": [
+          "Masaüstünde mevcut yazıyı değiştirince PDF’nin kendi fontu, kalınlığı ve rengi korunuyor; yazı başka bir fonta dönmüyor.",
+          "Web editöründe de aynı font, kalınlık ve renk koruması geçerli; iki editör aynı sonucu veriyor.",
+          "PDF’de bulunmayan harfler (ör. Türkçe karakterler) için yedek font kullanılıyor; harfler kaybolmuyor.",
+          "PDF’nin karakter kodlaması korunuyor; düzenleme önizlemesi gerçek yazıyla aynı hizada duruyor.",
+          "Yazı boyutu ve rengi değişiklikleri uygulanıyor, mevcut yazı yeniden boyutlandırılabiliyor.",
+          "Eklenen yazı ve görseller PDF koordinatlarıyla doğru hizalanıyor; web editöründe görsel sürükleme düzeltildi."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.1.2",
+    "date": "2026-12-10",
+    "title": "Linux paketleri ve yeni simge",
+    "sections": [
+      {
+        "title": "Yeni",
+        "items": [
+          "Yeni kedi/PDF simgesi ve Mac kurulum penceresi.",
+          "Ubuntu/Debian için DEB, diğer Linux dağıtımları için AppImage paketi."
+        ]
+      },
+      {
+        "title": "İyileştirmeler",
+        "items": [
+          "Mevcut PDF yazısı değiştirilirken PDF’nin kendi fontu ve boyutu korunuyor.",
+          "Yeni eklenen metin, yakınındaki yazının puntosunu ve uyumlu bir fontu alıyor."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-12-10",
+    "title": "İlk önizleme sürümü",
+    "sections": [
+      {
+        "title": "Yeni",
+        "items": [
+          "Mac (Apple Silicon ve Intel) ve Windows için ilk masaüstü sürümü.",
+          "PDF açma, yazı ve görsel ekleme, imza ve kaşe, sayfa silme ve yeni PDF olarak kaydetme."
+        ]
+      }
+    ]
+  }
+]

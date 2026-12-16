@@ -18,6 +18,9 @@ jobs:
           workspaces: src-tauri -> target
       - run: npm install --no-package-lock --include=optional
       - run: npm run tauri build -- --no-bundle
+        env:
+          # The Store updates this package itself, so the in-app updater is left out.
+          EKO_PDF_STORE: '1'
       - name: Package MSIX for Microsoft Store
         shell: pwsh
         run: ./packaging/msix/build.ps1

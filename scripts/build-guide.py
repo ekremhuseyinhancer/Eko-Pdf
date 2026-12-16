@@ -9,7 +9,7 @@ OUT = ROOT / "docs"
 
 GUIDES = {
     "tr": {
-        "file": "kullanim.html", "site": "index.html", "nav": "Kullanım kılavuzu",
+        "file": "kullanim.html", "site": "index.html", "nav": "Kullanım kılavuzu", "notes": "Yama notları",
         "eyebrow": "EKO PDF / KULLANIM KILAVUZU", "title": "PDF düzenlemeye başla.",
         "intro": "PDF açmaktan düzenlenmiş dosyayı kaydetmeye kadar bütün temel işlemler. Bu kılavuz v0.1.3 önizleme sürümündeki gerçek arayüzü anlatır.",
         "download": "Uygulamayı indir", "contents": "Bu sayfada", "top": "Başa dön",
@@ -113,6 +113,8 @@ GUIDES = {
 
 
 def render(lang: str, data: dict) -> str:
+    # The release notes page (yama-notlari.html) is Turkish only.
+    notes_nav = f'<a href="yama-notlari.html">{escape(data["notes"])}</a>' if "notes" in data else ""
     languages = "".join(
         f'<a href="{guide["file"]}" hreflang="{code}"' + (' aria-current="page"' if code == lang else "") + f'>{code.upper()}</a>'
         for code, guide in GUIDES.items()
@@ -124,9 +126,9 @@ def render(lang: str, data: dict) -> str:
     )
     steps = "".join(f'<span><i>{index:02}</i>{escape(step)}</span>' for index, step in enumerate(data["steps"], 1))
     return f'''<!doctype html>
-<html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#111d32"><meta name="description" content="{escape(data['intro'])}"><title>{escape(data['nav'])} · EKO PDF</title><link rel="icon" href="assets/icon.png" type="image/png"><link rel="stylesheet" href="assets/site.css"><link rel="stylesheet" href="assets/guide.css"><link rel="canonical" href="https://ekremhuseyinhancer.github.io/Eko-Pdf/{escape(data['file'])}">
+<html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f5f2eb"><meta name="description" content="{escape(data['intro'])}"><title>{escape(data['nav'])} · EKO PDF</title><link rel="icon" href="assets/icon.png" type="image/png"><link rel="stylesheet" href="assets/site.css"><link rel="stylesheet" href="assets/guide.css?v=2"><link rel="canonical" href="https://ekremhuseyinhancer.github.io/Eko-Pdf/{escape(data['file'])}">
 {''.join(f'<link rel="alternate" hreflang="{code}" href="https://ekremhuseyinhancer.github.io/Eko-Pdf/{guide["file"]}">' for code, guide in GUIDES.items())}</head>
-<body id="top"><div class="doc-top"><div class="wrap"><header><a class="brand" href="{escape(data['site'])}"><img src="assets/icon.png" alt="">EKO PDF</a><div class="header-right"><nav aria-label="Navigation"><a href="{escape(data['site'])}">{escape(data['download'])}</a><a href="{escape(data['file'])}" aria-current="page">{escape(data['nav'])}</a></nav><div class="language" aria-label="Language">{languages}</div></div></header><div class="doc-hero"><p class="doc-kicker">{escape(data['eyebrow'])}</p><h1>{escape(data['title'])}</h1><p>{escape(data['intro'])}</p><div class="doc-flow">{steps}</div></div></div></div>
+<body id="top"><div class="doc-top"><div class="wrap"><header><a class="brand" href="{escape(data['site'])}"><img src="assets/icon.png" alt="">EKO PDF</a><div class="header-right"><nav aria-label="Navigation"><a href="{escape(data['site'])}">{escape(data['download'])}</a><a href="{escape(data['file'])}" aria-current="page">{escape(data['nav'])}</a>{notes_nav}</nav><div class="language" aria-label="Language">{languages}</div></div></header><div class="doc-hero"><p class="doc-kicker">{escape(data['eyebrow'])}</p><h1>{escape(data['title'])}</h1><p>{escape(data['intro'])}</p><div class="doc-flow">{steps}</div></div></div></div>
 <div class="wrap doc-layout"><aside class="doc-sidebar"><div class="doc-sidebar-title">{escape(data['contents'])}</div>{toc}<a class="doc-sidebar-download" href="{escape(data['site'])}#downloads">{escape(data['download'])} ↗</a></aside><main class="doc-content">{sections}<a class="doc-back" href="#top">↑ {escape(data['top'])}</a></main></div>
 <footer><div class="wrap footer-line"><span>© EKO PDF</span><span><a href="{escape(data['site'])}">{escape(data['download'])}</a> · <a href="https://github.com/ekremhuseyinhancer/Eko-Pdf">GitHub</a></span></div></footer></body></html>'''
 
