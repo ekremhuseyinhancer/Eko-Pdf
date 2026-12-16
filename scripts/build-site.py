@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Generate the three static GitHub Pages download pages from shared copy."""
 from html import escape
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
-RELEASE = "https://github.com/ekremhuseyinhancer/Eko-Pdf/releases/download/v0.1.2/"
-RELEASE_PAGE = "https://github.com/ekremhuseyinhancer/Eko-Pdf/releases/tag/v0.1.2"
+# Download links follow the app version; the release is published by the desktop workflow on tag push.
+VERSION = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text())["version"]
+RELEASE = f"https://github.com/ekremhuseyinhancer/Eko-Pdf/releases/download/v{VERSION}/"
+RELEASE_PAGE = f"https://github.com/ekremhuseyinhancer/Eko-Pdf/releases/tag/v{VERSION}"
 
 COPY = {
     "tr": {
@@ -73,10 +76,10 @@ def render(lang, t):
         for code in ("tr", "en", "es")
     )
     cards = [
-        (t["apple_silicon"], t["apple_sub"], "EKO.PDF_0.1.2_aarch64.dmg", "DMG", "apple", ""),
-        ("Windows", t["windows_sub"], "EKO.PDF_0.1.2_x64-setup.exe", "EXE", "windows", f'<a class="secondary" href="{RELEASE}EKO.PDF_0.1.2_x64_en-US.msi">{e("msi")}</a>'),
-        (t["intel"], t["intel_sub"], "EKO.PDF_0.1.2_x64.dmg", "DMG", "apple", ""),
-        (t["linux"], t["linux_sub"], "EKO.PDF_0.1.2_amd64.deb", "DEB", "linux", f'<a class="secondary" href="{RELEASE}EKO.PDF_0.1.2_amd64.AppImage">{e("appimage")}</a>'),
+        (t["apple_silicon"], t["apple_sub"], f"EKO.PDF_{VERSION}_aarch64.dmg", "DMG", "apple", ""),
+        ("Windows", t["windows_sub"], f"EKO.PDF_{VERSION}_x64-setup.exe", "EXE", "windows", f'<a class="secondary" href="{RELEASE}EKO.PDF_{VERSION}_x64_en-US.msi">{e("msi")}</a>'),
+        (t["intel"], t["intel_sub"], f"EKO.PDF_{VERSION}_x64.dmg", "DMG", "apple", ""),
+        (t["linux"], t["linux_sub"], f"EKO.PDF_{VERSION}_amd64.deb", "DEB", "linux", f'<a class="secondary" href="{RELEASE}EKO.PDF_{VERSION}_amd64.AppImage">{e("appimage")}</a>'),
     ]
     card_html = "".join(
         f'<article class="download-row"><div class="os-icon {"apple" if icon == "apple" else ""}" aria-hidden="true">'

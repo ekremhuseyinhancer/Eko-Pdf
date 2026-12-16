@@ -11,7 +11,7 @@ GUIDES = {
     "tr": {
         "file": "kullanim.html", "site": "index.html", "nav": "Kullanım kılavuzu",
         "eyebrow": "EKO PDF / KULLANIM KILAVUZU", "title": "PDF düzenlemeye başla.",
-        "intro": "PDF açmaktan düzenlenmiş dosyayı kaydetmeye kadar bütün temel işlemler. Bu kılavuz v0.1.2 önizleme sürümündeki gerçek arayüzü anlatır.",
+        "intro": "PDF açmaktan düzenlenmiş dosyayı kaydetmeye kadar bütün temel işlemler. Bu kılavuz v0.1.3 önizleme sürümündeki gerçek arayüzü anlatır.",
         "download": "Uygulamayı indir", "contents": "Bu sayfada", "top": "Başa dön",
         "steps": ["PDF dosyanı aç", "Sayfayı düzenle", "Yeni PDF olarak kaydet"],
         "sections": [
@@ -54,7 +54,7 @@ GUIDES = {
     "en": {
         "file": "guide.html", "site": "en.html", "nav": "User guide",
         "eyebrow": "EKO PDF / USER GUIDE", "title": "Start editing PDFs.",
-        "intro": "From opening a document to saving the finished PDF. This guide describes the actual interface in the v0.1.2 preview.",
+        "intro": "From opening a document to saving the finished PDF. This guide describes the actual interface in the v0.1.3 preview.",
         "download": "Download EKO PDF", "contents": "On this page", "top": "Back to top",
         "steps": ["Open a PDF", "Edit the page", "Save a new PDF"],
         "sections": [
@@ -83,7 +83,7 @@ GUIDES = {
     "es": {
         "file": "guia.html", "site": "es.html", "nav": "Guía de uso",
         "eyebrow": "EKO PDF / GUÍA DE USO", "title": "Empieza a editar PDF.",
-        "intro": "Desde abrir un documento hasta guardar el PDF terminado. Esta guía describe la interfaz real de la versión preliminar v0.1.2.",
+        "intro": "Desde abrir un documento hasta guardar el PDF terminado. Esta guía describe la interfaz real de la versión preliminar v0.1.3.",
         "download": "Descargar EKO PDF", "contents": "En esta página", "top": "Volver arriba",
         "steps": ["Abre un PDF", "Edita la página", "Guarda un PDF nuevo"],
         "sections": [
