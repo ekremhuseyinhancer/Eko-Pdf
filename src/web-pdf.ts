@@ -1,5 +1,5 @@
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFStream,
-  beginText, decodePDFRawStream, endText, popGraphicsState, pushGraphicsState, rgb,
+  beginText, decodePDFRawStream, degrees, endText, popGraphicsState, pushGraphicsState, rgb,
   setFillingRgbColor, setFontAndSize, setTextMatrix, showText, type PDFFont } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import latinUrl from '@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff?url'
@@ -15,6 +15,17 @@ export type Annotation = {
   originalText?: string; sourceX?: number; sourceY?: number; sourceWidth?: number; sourceHeight?: number;
   sourceSize?: number; sourceColor?: string; fontFamily?: string; originalFontName?: string;
   previewFontId?: string; baseline?: number; sourceCodes?: Record<string, number>;
+  /** Top of the area that hides the original text; reaches above accents such as Ö and İ. */
+  maskTop?: number;
+  /** Bottom of the area that hides the original text; reaches below descenders. */
+  maskBottom?: number;
+  /** Horizontal shear of the original text matrix (synthetic italic), as tan(angle). */
+  skew?: number;
+}
+
+export type ExportOptions = {
+  /** Supplies an installed copy of a font when the PDF only embeds a subset of it. */
+  resolveFont?: (name: string) => Promise<ArrayBuffer | Uint8Array | null>
 }
 
 export function replacementChanged(item: Annotation): boolean {
@@ -74,7 +85,8 @@ function originalFontResource(doc: PDFDocument, page: ReturnType<PDFDocument['ge
   return null
 }
 
-export async function exportPdf(source: Uint8Array, annotations: Annotation[], removed: number[], compact: boolean): Promise<Uint8Array> {
+export async function exportPdf(source: Uint8Array, annotations: Annotation[], removed: number[], compact: boolean,
+  options: ExportOptions = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.load(source.slice(), { updateMetadata: false })
   doc.registerFontkit(fontkit)
   const [latinBytes, extendedBytes] = await Promise.all([latinUrl, latinExtUrl].map(async url => {
@@ -87,6 +99,13 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
   const latinCharacters = new Set(latin.getCharacterSet())
   const extendedCharacters = new Set(extended.getCharacterSet())
   const originalFonts = new Map<string, PDFFont | null>()
+  const installedFonts = new Map<string, Promise<PDFFont | null>>()
+  function installedFont(name: string): Promise<PDFFont | null> {
+    if (!options.resolveFont) return Promise.resolve(null)
+    if (!installedFonts.has(name)) installedFonts.set(name, options.resolveFont(name)
+      .then(bytes => bytes ? doc.embedFont(bytes, { subset: true }) : null).catch(() => null))
+    return installedFonts.get(name)!
+  }
   const replacementFonts = new Map<string, Promise<PDFFont>>()
   async function replacementFont(key: string, url: string): Promise<PDFFont> {
     if (!replacementFonts.has(key)) replacementFonts.set(key, (async () => {
@@ -113,10 +132,13 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
     } else if (annotation.type === 'text') {
       if (annotation.originalText !== undefined && !replacementChanged(annotation)) continue
       if (annotation.originalText !== undefined) {
+        const sourceTop = annotation.sourceY ?? annotation.y
+        const sourceBottom = Math.max(sourceTop + (annotation.sourceHeight ?? annotation.height), annotation.maskBottom ?? 0)
+        const maskTop = Math.min(sourceTop, annotation.maskTop ?? sourceTop)
         page.drawRectangle({ x: (annotation.sourceX ?? annotation.x) * width,
-          y: (1 - (annotation.sourceY ?? annotation.y) - (annotation.sourceHeight ?? annotation.height)) * height,
+          y: (1 - sourceBottom) * height,
           width: (annotation.sourceWidth ?? annotation.width) * width,
-          height: (annotation.sourceHeight ?? annotation.height) * height, color: rgb(1, 1, 1) })
+          height: (sourceBottom - maskTop) * height, color: rgb(1, 1, 1) })
       }
       const color = annotation.color || '#18243a'
       const [red, green, blue] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255)
@@ -136,7 +158,7 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
             const hex = [...line].map(char => annotation.sourceCodes![char]
               .toString(16).padStart(resource.bytesPerCode * 2, '0')).join('')
             page.pushOperators(beginText(), setFontAndSize(resource.key, size),
-              setTextMatrix(1, 0, 0, 1, x, baseline - index * lineHeight),
+              setTextMatrix(1, 0, annotation.skew || 0, 1, x, baseline - index * lineHeight),
               showText(PDFHexString.of(hex)), endText())
           })
           page.pushOperators(popGraphicsState())
@@ -157,6 +179,10 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
           if (!font) return true
           const characters = new Set(font.getCharacterSet())
           return [...(annotation.text || '')].some(char => char !== '\n' && !characters.has(char.codePointAt(0)!))
+        }
+        if (missing(preferred)) {
+          const installed = await installedFont(annotation.originalFontName)
+          if (!missing(installed)) preferred = installed
         }
         if (missing(preferred) && /dejavusans/i.test(annotation.originalFontName)) {
           const bold = /bold|black|semibold|demi/i.test(annotation.originalFontName)
@@ -184,7 +210,8 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
         let offset = 0
         for (const run of line) {
           page.drawText(run.text, { x: x + offset, y: firstBaselineY - size * index * fontHeight,
-            size, font: run.font, color: rgb(red, green, blue) })
+            size, font: run.font, color: rgb(red, green, blue),
+            ...(annotation.skew ? { ySkew: degrees(Math.atan(annotation.skew) * 180 / Math.PI) } : {}) })
           offset += run.font.widthOfTextAtSize(run.text, size)
         }
       })
