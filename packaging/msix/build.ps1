@@ -1,9 +1,15 @@
 $ErrorActionPreference = 'Stop'
 $source = Join-Path $PSScriptRoot '..\..'
 $stage = Join-Path $env:RUNNER_TEMP 'eko-pdf-msix-stage'
-$out = Join-Path $source 'EKO_PDF_0.1.2_x64.msix'
+# The Store only offers an update when this version is higher than the published one,
+# so it always follows src-tauri/tauri.conf.json (MSIX needs four parts; the Store requires the last to be 0).
+$version = (Get-Content (Join-Path $source 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json).version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Unexpected app version: $version" }
+$out = Join-Path $source "EKO_PDF_${version}_x64.msix"
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'Assets') | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'AppxManifest.xml') (Join-Path $stage 'AppxManifest.xml')
+$manifest = Get-Content (Join-Path $PSScriptRoot 'AppxManifest.xml') -Raw
+$manifest = $manifest -replace '(<Identity [^>]*Version=")[^"]+(")', "`${1}$version.0`${2}"
+Set-Content -Path (Join-Path $stage 'AppxManifest.xml') -Value $manifest -Encoding UTF8
 $binary = Join-Path $source 'src-tauri\target\release\eko-pdf.exe'
 if (-not (Test-Path $binary)) { throw "Tauri binary missing: $binary" }
 Copy-Item $binary (Join-Path $stage 'EkoPdf.exe')

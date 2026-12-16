@@ -3,7 +3,7 @@
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities">
-  <Identity Name="NekoSoftware.EKOPDF" Publisher="CN=3AAAACFE-A903-4EBD-8D77-EF0811CAA548" Version="0.1.2.0" ProcessorArchitecture="x64" />
+  <Identity Name="NekoSoftware.EKOPDF" Publisher="CN=3AAAACFE-A903-4EBD-8D77-EF0811CAA548" Version="0.1.3.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>EKO PDF</DisplayName>
     <PublisherDisplayName>Neko Software</PublisherDisplayName>
