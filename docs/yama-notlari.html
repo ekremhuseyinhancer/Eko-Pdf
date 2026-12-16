@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f5f2eb"><meta name="description" content="EKO PDF sürüm notları: her sürümde gelen yenilikler ve düzeltmeler."><title>Yama notları · EKO PDF</title><link rel="icon" href="assets/icon.png" type="image/png"><link rel="stylesheet" href="assets/site.css"><link rel="stylesheet" href="assets/guide.css?v=2"><link rel="canonical" href="https://ekremhuseyinhancer.github.io/Eko-Pdf/yama-notlari.html">
+<style>
+.release-date{margin:-.4rem 0 1rem;color:#7a7468;font-size:.9rem}
+.release-latest{display:inline-block;margin-left:.6rem;padding:.15rem .55rem;border-radius:999px;background:#e5f4ec;color:#1d6b45;font-size:.72rem;font-weight:700;letter-spacing:normal;text-transform:none;vertical-align:middle}
+.doc-prose h3{margin-top:1.2rem}
+</style></head>
+<body id="top"><div class="doc-top"><div class="wrap"><header><a class="brand" href="index.html"><img src="assets/icon.png" alt="">EKO PDF</a><div class="header-right"><nav aria-label="Navigation"><a href="index.html">Uygulamayı indir</a><a href="kullanim.html">Kullanım kılavuzu</a><a href="yama-notlari.html" aria-current="page">Yama notları</a></nav></div></header><div class="doc-hero"><p class="doc-kicker">EKO PDF / YAMA NOTLARI</p><h1>Neler değişti?</h1><p>Her sürümde gelen yenilikler ve düzeltmeler. Masaüstü uygulaması yeni sürüm bulduğunda aynı notları güncelleme penceresinde gösterir.</p></div></div></div>
+<div class="wrap doc-layout"><aside class="doc-sidebar" id="release-index"><div class="doc-sidebar-title">Sürümler</div><a class="doc-sidebar-download" href="index.html#downloads">Uygulamayı indir ↗</a></aside><main class="doc-content" id="release-list"><noscript><p>Notları görmek için JavaScript gerekli. Ham liste: <a href="release-notes.json">release-notes.json</a></p></noscript><a class="doc-back" href="#top">↑ Başa dön</a></main></div>
+<footer><div class="wrap footer-line"><span>© EKO PDF</span><span><a href="index.html">Uygulamayı indir</a> · <a href="kullanim.html">Kullanım kılavuzu</a> · <a href="https://github.com/ekremhuseyinhancer/Eko-Pdf/releases">Sürüm dosyaları</a></span></div></footer>
+<script>
+// Notes live in release-notes.json so this page and the desktop update window show the same text.
+const el = (tag, attrs = {}, text) => { const e = document.createElement(tag); Object.assign(e, attrs); if (text != null) e.textContent = text; return e }
+const formatDate = d => new Date(d + 'T00:00:00').toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })
+fetch('release-notes.json', { cache: 'no-store' }).then(r => r.json()).then(notes => {
+  const index = document.getElementById('release-index'), list = document.getElementById('release-list'), back = list.querySelector('.doc-back')
+  const download = index.querySelector('.doc-sidebar-download')
+  notes.forEach((note, i) => {
+    const id = 'v' + note.version.replace(/\./g, '-')
+    const link = el('a', { href: '#' + id }); link.append(el('span', {}, note.version), note.title); index.insertBefore(link, download)
+    const section = el('section', { className: 'doc-section', id })
+    const label = el('div', { className: 'doc-section-label' }, 'Sürüm ' + note.version)
+    if (i === 0) label.append(el('span', { className: 'release-latest' }, 'En yeni'))
+    section.append(label, el('h2', {}, note.title))
+    section.append(el('p', { className: 'release-date' }, formatDate(note.date)))
+    const prose = el('div', { className: 'doc-prose' })
+    for (const part of note.sections) { prose.append(el('h3', {}, part.title)); const ul = el('ul'); part.items.forEach(item => ul.append(el('li', {}, item))); prose.append(ul) }
+    section.append(prose); list.insertBefore(section, back)
+  })
+  if (location.hash) document.querySelector(location.hash)?.scrollIntoView()
+}).catch(() => { document.getElementById('release-list').prepend(el('p', {}, 'Yama notları yüklenemedi. Sayfayı yenilemeyi dene.')) })
+</script></body></html>

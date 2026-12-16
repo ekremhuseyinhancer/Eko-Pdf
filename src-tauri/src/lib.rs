@@ -370,10 +370,21 @@ fn save_pdf(source: String, directory: String, filename: String, edits: Vec<Edit
     result
 }
 
+/// Microsoft Store packages are built with EKO_PDF_STORE set. The Store updates
+/// those installs itself, so they must not download or install updates on their own.
+const STORE_BUILD: bool = option_env!("EKO_PDF_STORE").is_some();
+
+/// Whether this copy may offer the user an in-app update (installs from the website).
+#[tauri::command]
+fn can_self_update() -> bool { !STORE_BUILD }
+
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![read_pdf, save_pdf, system_font, check_save_target, default_save_directory])
+        .plugin(tauri_plugin_process::init());
+    if !STORE_BUILD { builder = builder.plugin(tauri_plugin_updater::Builder::new().build()) }
+    builder
+        .invoke_handler(tauri::generate_handler![read_pdf, save_pdf, system_font, check_save_target, default_save_directory, can_self_update])
         .run(tauri::generate_context!())
         .expect("EKO PDF could not start");
 }

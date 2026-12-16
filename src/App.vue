@@ -2,13 +2,16 @@
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
+import { getVersion } from '@tauri-apps/api/app'
+import type { Update } from '@tauri-apps/plugin-updater'
+import { fetchReleaseNotes, findUpdate, installUpdate, notesBetween, RELEASE_NOTES_PAGE, type ReleaseNote } from './updates'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import ekoLogo from './assets/eko-pdf-logo.png'
 import { exportPdf, replacementChanged, type Annotation } from './web-pdf'
 import { boldFontName, clearFontCache, createFontCache, drawReplacementPreview, fallbackFontFamily, italicFontName,
   previewFont, previewText, readTextHits, replacementFor, sampleTextColor, type SourceTextHit } from './pdf-text'
-import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye, Pipette } from 'lucide-vue-next'
+import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye, Pipette, Download } from 'lucide-vue-next'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 type Tool = 'select' | 'editText' | 'text' | 'image' | 'signature' | 'stamp' | 'cover'
@@ -62,6 +65,27 @@ onMounted(async () => {
   try { saveDirectory.value = await invoke<string>('default_save_directory') }
   catch (e) { error.value = String(e) }
 })
+// Updates: the app only looks for a new version. Nothing is downloaded until the user presses Güncelle.
+const update = shallowRef<Update | null>(null)
+const appVersion = ref('')
+const updateNotes = ref<ReleaseNote[]>([])
+const updateDialog = ref(false)
+const updateState = ref<{ installing: boolean; progress: number | null; error: string }>({ installing: false, progress: null, error: '' })
+onMounted(async () => {
+  appVersion.value = await getVersion().catch(() => '')
+  const found = await findUpdate()
+  if (!found) return
+  update.value = found
+  const notes = await fetchReleaseNotes()
+  updateNotes.value = notesBetween(notes, found.currentVersion, found.version)
+})
+function openUpdateDialog() { updateState.value = { installing: false, progress: null, error: '' }; updateDialog.value = true }
+async function startUpdate() {
+  if (!update.value || updateState.value.installing) return
+  updateState.value = { installing: true, progress: null, error: '' }
+  try { await installUpdate(update.value, fraction => { updateState.value.progress = fraction }) }
+  catch (e) { updateState.value = { installing: false, progress: null, error: String(e) } }
+}
 const nextId = ref(1)
 const pageWidth = ref(595)
 const pageHeight = ref(842)
@@ -436,10 +460,30 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
         <div class="mt-6 flex justify-end gap-2"><button type="button" class="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100" @click="saveDraft = null">Vazgeç</button><button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40" :disabled="busy || saveDraft.checking || saveDraft.exists || !!saveDraft.message || !saveDraft.path">{{ busy ? 'Kaydediliyor…' : 'Bu isimle kaydet' }}</button></div>
       </form>
     </div>
+    <div v-if="updateDialog && update" class="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/50 p-4" @click.self="!updateState.installing && (updateDialog = false)">
+      <div class="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl bg-white p-6 shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="update-title">
+        <div id="update-title" class="mb-1 flex items-center gap-2 text-lg font-bold text-slate-900"><Download :size="20" class="text-emerald-600" /> EKO PDF {{ update.version }} hazır</div>
+        <p class="mb-4 text-sm text-slate-500">Şu an {{ appVersion || update.currentVersion }} sürümünü kullanıyorsun. Güncelle'ye basınca yeni sürüm indirilip kurulur ve uygulama yeniden açılır.</p>
+        <div class="min-h-0 flex-1 overflow-y-auto rounded-lg bg-slate-50 p-4 text-sm text-slate-700">
+          <template v-if="updateNotes.length">
+            <section v-for="note in updateNotes" :key="note.version" class="mb-4 last:mb-0">
+              <h3 class="font-bold text-slate-900">{{ note.version }} · {{ note.title }}</h3>
+              <div v-for="part in note.sections" :key="part.title" class="mt-2"><div class="text-xs font-semibold uppercase tracking-wide text-slate-400">{{ part.title }}</div><ul class="mt-1 list-disc space-y-1 pl-5"><li v-for="item in part.items" :key="item">{{ item }}</li></ul></div>
+            </section>
+          </template>
+          <p v-else-if="update.body" class="whitespace-pre-line">{{ update.body }}</p>
+          <p v-else>Yama notları şu an yüklenemedi. Ayrıntılar: {{ RELEASE_NOTES_PAGE }}</p>
+        </div>
+        <p v-if="edits.length && !updateState.installing" class="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">Kaydedilmemiş değişikliklerin var. Güncellemeden önce PDF'yi kaydet; uygulama yeniden açılınca değişiklikler kaybolur.</p>
+        <div v-if="updateState.installing" class="mt-4"><div class="mb-1 text-sm text-slate-600">{{ updateState.progress === 1 ? 'Kuruluyor…' : 'İndiriliyor…' }}</div><div class="h-2 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-emerald-500 transition-all" :class="{ 'animate-pulse': updateState.progress === null }" :style="{ width: `${Math.round((updateState.progress ?? 1) * 100)}%` }" /></div></div>
+        <div v-if="updateState.error" class="mt-4 break-words rounded-lg bg-red-50 p-3 text-sm text-red-700">Güncelleme kurulamadı: {{ updateState.error }}<br />Yeni sürümü siteden indirip kurabilirsin: ekremhuseyinhancer.github.io/Eko-Pdf</div>
+        <div class="mt-6 flex justify-end gap-2"><button type="button" class="rounded-lg px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-40" :disabled="updateState.installing" @click="updateDialog = false">Sonra</button><button type="button" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-40" :disabled="updateState.installing" @click="startUpdate">{{ updateState.installing ? 'Güncelleniyor…' : 'Güncelle' }}</button></div>
+      </div>
+    </div>
     <header class="flex h-[72px] shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6">
       <div class="flex items-center gap-3"><img :src="ekoLogo" alt="EKO PDF kedi logosu" class="h-10 w-10 rounded-xl" /><div><div class="text-lg font-bold leading-5 tracking-tight">EKO <span class="text-rose-500">PDF</span></div><div class="text-[11px] text-slate-400">Masaüstü PDF editörü</div></div></div>
       <div class="flex min-w-0 items-center gap-2"><span class="max-w-44 truncate text-sm text-slate-500">{{ path ? path.split('/').pop() : 'Belge açılmadı' }}</span><div v-if="pdf" class="flex items-center rounded-lg border border-slate-200"><button class="p-1.5 disabled:opacity-30" aria-label="Önceki sayfa" :disabled="page === visiblePages[0]" @click="step(-1)"><ChevronLeft :size="17" /></button><span class="px-1 text-xs tabular-nums">{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button class="p-1.5 disabled:opacity-30" aria-label="Sonraki sayfa" :disabled="page === visiblePages[visiblePages.length - 1]" @click="step(1)"><ChevronRight :size="17" /></button></div></div>
-      <div class="flex items-center gap-2"><button class="toolbar-button" :disabled="busy" @click="openPdf"><FolderOpen :size="17" /> Aç</button><button class="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50" :disabled="!pdf || busy" title="Yeni PDF oluşturur, küçültme yapmaz ve sonucu gösterir" @click="savePdf(false)"><Save :size="17" /> Kaydet ve Görüntüle</button></div>
+      <div class="flex items-center gap-2"><button v-if="update" class="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-100" :title="`EKO PDF ${update.version} yüklenmeye hazır`" @click="openUpdateDialog"><Download :size="17" /> Güncelleme var</button><button class="toolbar-button" :disabled="busy" @click="openPdf"><FolderOpen :size="17" /> Aç</button><button class="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50" :disabled="!pdf || busy" title="Yeni PDF oluşturur, küçültme yapmaz ve sonucu gösterir" @click="savePdf(false)"><Save :size="17" /> Kaydet ve Görüntüle</button></div>
     </header>
     <div class="flex h-[62px] shrink-0 items-center gap-1 border-b border-slate-200 bg-white px-5">
       <button class="toolbar-button" :class="{active: tool === 'select'}" @click="toolButton('select')"><MousePointer2 :size="17" /> Seç</button><div class="mx-2 h-7 w-px bg-slate-200" />

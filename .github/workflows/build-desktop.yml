@@ -6,11 +6,33 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
+  # A pushed v* tag gets one draft release that every build uploads to. Publishing that
+  # draft makes its latest.json the one installed apps see when they look for an update.
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+    steps:
+      - id: draft
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1)
+          if [[ -z "$id" ]]; then
+            id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$TAG" -f name="EKO PDF ${TAG#v} (Önizleme)" -F draft=true \
+              -f body="Bu sürümde neler değişti: https://ekremhuseyinhancer.github.io/Eko-Pdf/yama-notlari.html" --jq .id)
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.name }}
+    needs: release
     runs-on: ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -99,13 +121,30 @@ jobs:
           } finally {
             Remove-Item $path -ErrorAction SilentlyContinue
           }
+      - name: Enable signed update packages
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          # Installed apps only accept updates signed with this key (public half in tauri.conf.json).
+          if [[ -n "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            echo 'TAURI_CONFIG={"bundle":{"createUpdaterArtifacts":true}}' >> "$GITHUB_ENV"
+          else
+            echo 'TAURI_SIGNING_PRIVATE_KEY is not set: building without in-app update packages.'
+          fi
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: ${{ matrix.args }}
+          releaseId: ${{ needs.release.outputs.id }}
+          tagName: ${{ needs.release.outputs.id && github.ref_name || '' }}
+          releaseDraft: true
           uploadWorkflowArtifacts: true
-          uploadUpdaterJson: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
       - uses: actions/setup-python@v5
         if: startsWith(matrix.platform, 'macos-')
         with:
@@ -157,3 +196,8 @@ jobs:
           name: darwin-${{ matrix.mac_arch }}-dmg
           path: src-tauri/target/${{ matrix.mac_target }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
+      - name: Attach DMG to the draft release
+        if: startsWith(matrix.platform, 'macos-') && needs.release.outputs.id
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" src-tauri/target/${{ matrix.mac_target }}/release/bundle/dmg/*.dmg --clobber
