@@ -9,3 +9,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .toolbar-button.active { @apply bg-blue-50 text-blue-700; }
 .format-button { @apply flex h-8 w-8 items-center justify-center rounded text-slate-600 hover:bg-slate-100; }
 .panel { @apply rounded-xl border border-slate-200 bg-white shadow-sm; }
+@font-face { font-family: "Eko PDF Noto Latin"; src: url("@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff") format("woff"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Eko PDF Noto Ext"; src: url("@fontsource/noto-sans/files/noto-sans-latin-ext-400-normal.woff") format("woff"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Eko PDF DejaVu"; src: url("./assets/fonts/DejaVuSans.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Eko PDF DejaVu"; src: url("./assets/fonts/DejaVuSans-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }

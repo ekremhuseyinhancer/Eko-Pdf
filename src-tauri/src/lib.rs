@@ -5,6 +5,8 @@ use serde::Deserialize;
 use std::{env, fs, path::{Path, PathBuf}};
 use serde::Serialize;
 
+mod system_fonts;
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Edit {
@@ -239,6 +241,12 @@ fn apply_edit(doc: &mut Document, edit: Edit) -> Result<(), String> {
     Ok(())
 }
 
+/// Installed copy of a font a PDF names, so edits in subset fonts keep their typeface.
+#[tauri::command(async)]
+fn system_font(name: String) -> Option<String> {
+    system_fonts::find(&name).map(|bytes| STANDARD.encode(bytes))
+}
+
 #[tauri::command]
 fn read_pdf(path: String) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
@@ -365,7 +373,7 @@ fn save_pdf(source: String, directory: String, filename: String, edits: Vec<Edit
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![read_pdf, save_pdf, check_save_target, default_save_directory])
+        .invoke_handler(tauri::generate_handler![read_pdf, save_pdf, system_font, check_save_target, default_save_directory])
         .run(tauri::generate_context!())
         .expect("EKO PDF could not start");
 }

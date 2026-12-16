@@ -5,13 +5,19 @@ import { open } from '@tauri-apps/plugin-dialog'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import ekoLogo from './assets/eko-pdf-logo.png'
-import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye } from 'lucide-vue-next'
+import { exportPdf, replacementChanged, type Annotation } from './web-pdf'
+import { boldFontName, clearFontCache, createFontCache, drawReplacementPreview, fallbackFontFamily, italicFontName,
+  previewFont, previewText, readTextHits, replacementFor, sampleTextColor, type SourceTextHit } from './pdf-text'
+import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye, Pipette } from 'lucide-vue-next'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 type Tool = 'select' | 'editText' | 'text' | 'image' | 'signature' | 'stamp' | 'cover'
+// An edit of text that already exists in the PDF. It carries the run's own font,
+// character codes, color and baseline so saving keeps the original look.
+type ReplaceEdit = Annotation & { kind: 'replaceText'; original: string; occurrence: number; text: string; size: number; color: string }
 type Edit =
   | { kind: 'text'; page: number; x: number; y: number; text: string; size: number; color: string; bold: boolean; italic: boolean; underline: boolean; link: string; width: number; height: number; id: number; fontFamily?: string; sourceText?: string; sourceOccurrence?: number }
-  | { kind: 'replaceText'; page: number; x: number; y: number; width: number; height: number; size: number; original: string; text: string; occurrence: number; id: number; fontFamily?: string }
+  | ReplaceEdit
   | { kind: 'image'; page: number; x: number; y: number; width: number; height: number; data: string; id: number }
   | { kind: 'cover'; page: number; x: number; y: number; width: number; height: number; id: number }
 
@@ -33,7 +39,9 @@ const error = ref('')
 const note = ref('')
 const imageData = ref('')
 const imageInput = ref<HTMLInputElement | null>(null)
-type TextHit = { page: number; x: number; y: number; width: number; height: number; size: number; text: string; occurrence: number; fontFamily?: string }
+type TextHit = SourceTextHit & { page: number }
+const fonts = createFontCache()
+const pickingColor = ref(false)
 const textHits = ref<TextHit[]>([])
 const saveDirectory = ref('')
 const lastSaved = ref('')
@@ -57,7 +65,7 @@ onMounted(async () => {
 const nextId = ref(1)
 const pageWidth = ref(595)
 const pageHeight = ref(842)
-const drag = ref<{ id: number; startX: number; startY: number; x: number; y: number; width: number; height: number; resize: boolean } | null>(null)
+const drag = ref<{ id: number; startX: number; startY: number; x: number; y: number; width: number; height: number; size: number; resize: boolean } | null>(null)
 const visiblePages = computed(() => Array.from({ length: pdf.value?.numPages ?? 0 }, (_, i) => i + 1).filter(n => !deleted.value.includes(n)))
 const currentEdits = computed(() => edits.value.filter(e => e.page === page.value))
 const current = computed(() => edits.value.find(e => e.id === selected.value))
@@ -77,6 +85,7 @@ function changeTextStyle(key: 'bold' | 'italic' | 'underline') {
 }
 function removeEdit(id: number) { checkpoint(); edits.value = edits.value.filter(e => e.id !== id); selected.value = null; contextMenu.value = null }
 function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && pickingColor.value) { pickingColor.value = false; note.value = 'Damlalık kapatıldı.'; return }
   const target = event.target as HTMLElement
   if (target.matches('input, textarea, [contenteditable]')) return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo() }
@@ -92,9 +101,14 @@ function toBytes(base64: string) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   return bytes
 }
+function toBase64(bytes: Uint8Array) {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192))
+  return btoa(binary)
+}
 async function load(base64: string, filename: string) {
   note.value = 'PDF görüntüleme hazırlanıyor…'
-  const document = await pdfjs.getDocument({ data: toBytes(base64) }).promise
+  const document = await pdfjs.getDocument({ data: toBytes(base64), fontExtraProperties: true }).promise
   pdf.value?.destroy()
   pdf.value = document
   source.value = base64
@@ -104,6 +118,8 @@ async function load(base64: string, filename: string) {
   page.value = 1
   selected.value = null
   textHits.value = []
+  clearFontCache(fonts)
+  pickingColor.value = false
   undoStack.value = []
   redoStack.value = []
   contextMenu.value = null
@@ -155,35 +171,106 @@ async function render() {
     const ctx = c.getContext('2d')!
     renderTask = p.render({ canvasContext: ctx, viewport, transform: scale === 1 ? undefined : [scale, 0, 0, scale, 0, 0] })
     await renderTask.promise
-    const content = await p.getTextContent()
-    const occurrences = new Map<string, number>()
-    textHits.value = content.items.filter(item => 'str' in item && item.str.trim()).map(item => {
-      if (!('str' in item)) throw new Error('Metin öğesi bulunamadı')
-      const matrix = pdfjs.Util.transform(viewport.transform, item.transform)
-      const height = Math.max(8, Math.hypot(matrix[2], matrix[3]))
-      const occurrence = occurrences.get(item.str) ?? 0
-      occurrences.set(item.str, occurrence + 1)
-      return { page: page.value, x: matrix[4] / viewport.width, y: (matrix[5] - height) / viewport.height, width: Math.max(12, item.width * zoom.value) / viewport.width, height: height / viewport.height, size: height / zoom.value, text: item.str, occurrence, fontFamily: content.styles[item.fontName]?.fontFamily }
-    })
+    const pageNumber = page.value
+    const hits = await readTextHits(p, viewport, zoom.value, pageNumber, fonts)
+    textHits.value = hits.map(hit => ({ ...hit, page: pageNumber }))
+    await nextTick(); drawPreviews()
   } catch (e) { if (!(e instanceof Error && e.name === 'RenderingCancelledException')) error.value = String(e) }
 }
 watch([page, zoom], render)
-function selectExisting(hit: TextHit, event: MouseEvent) {
-  event.stopPropagation()
-  let edit = edits.value.find(e => e.kind === 'replaceText' && e.page === hit.page && e.original === hit.text && e.occurrence === hit.occurrence)
-  if (!edit) {
-    checkpoint()
-    edit = { kind: 'replaceText', page: hit.page, x: hit.x, y: hit.y, width: hit.width, height: hit.height, size: hit.size, original: hit.text, text: hit.text, occurrence: hit.occurrence, fontFamily: hit.fontFamily, id: nextId.value++ }
-    edits.value.push(edit)
+watch(edits, () => { nextTick(drawPreviews) }, { deep: true, flush: 'post' })
+// Installed copies of the PDF's fonts let new letters (missing from an embedded subset)
+// appear and save in the same typeface instead of a substitute.
+const installedFontBytes = new Map<string, Promise<Uint8Array | null>>()
+function installedFont(name: string): Promise<Uint8Array | null> {
+  if (!installedFontBytes.has(name)) installedFontBytes.set(name, invoke<string | null>('system_font', { name })
+    .then(data => data ? toBytes(data) : null).catch(() => null))
+  return installedFontBytes.get(name)!
+}
+async function loadInstalledFont(name?: string) {
+  if (!name || fonts.systemFonts.has(name)) return
+  const bytes = await installedFont(name)
+  if (!bytes || fonts.systemFonts.has(name)) return
+  try {
+    const family = `Eko Installed ${fonts.systemFonts.size + 1}`
+    const face = new FontFace(family, bytes.slice().buffer)
+    ;(window.document.fonts as FontFaceSet & { add(font: FontFace): void }).add(await face.load())
+    fonts.systemFonts.set(name, family)
+    drawPreviews()
+  } catch { /* preview keeps the fallback font */ }
+}
+function isReplacement(edit: Edit | undefined): edit is ReplaceEdit { return edit?.kind === 'replaceText' }
+function drawPreviews() {
+  const pageCanvas = canvas.value
+  if (!pageCanvas) return
+  for (const edit of currentEdits.value) {
+    if (!isReplacement(edit) || !replacementChanged(edit)) continue
+    const target = pageHost.value?.querySelector<HTMLCanvasElement>(`canvas.replacement-canvas[data-id="${edit.id}"]`)
+    if (target) drawReplacementPreview(target, pageCanvas, edit, zoom.value, fonts, drawPreviews)
   }
-  selected.value = edit.id
+}
+function maskStyle(edit: ReplaceEdit) {
+  const top = Math.min(edit.sourceY ?? edit.y, edit.maskTop ?? edit.y)
+  const bottom = Math.max((edit.sourceY ?? edit.y) + (edit.sourceHeight ?? edit.height), edit.maskBottom ?? 0)
+  return { left: (edit.sourceX ?? edit.x) * 100 + '%', top: top * 100 + '%', width: (edit.sourceWidth ?? edit.width) * 100 + '%', height: (bottom - top) * 100 + '%' }
+}
+function replacementStyle(edit: ReplaceEdit) {
+  return { fontSize: `${edit.size * zoom.value}px`, color: edit.color, fontFamily: fallbackFontFamily(edit),
+    fontWeight: boldFontName(edit.originalFontName) ? 'bold' : 'normal',
+    fontStyle: italicFontName(edit.originalFontName) || Math.abs(edit.skew || 0) > .05 ? 'italic' : 'normal' }
+}
+function changeReplacementSize(edit: ReplaceEdit, event: Event) {
+  const size = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(size) || size < 1) return
+  const previous = edit.size || size
+  edit.size = size
+  edit.height = Math.min(1 - edit.y, Math.max(.003, edit.height * size / previous))
+}
+function startColorPick() {
+  if (!current.value || (current.value.kind !== 'replaceText' && current.value.kind !== 'text')) return
   tool.value = 'select'
-  note.value = 'Sağ panelden seçilen metni değiştirin. Normal PDF Kaydet küçültme yapmaz.'
+  pickingColor.value = true
+  note.value = 'Damlalık açık: PDF sayfasında istediğiniz renge tıklayın. İptal için Esc.'
+}
+function pickColor(event: MouseEvent) {
+  const edit = current.value
+  if (!pickingColor.value || !canvas.value || !edit || (edit.kind !== 'replaceText' && edit.kind !== 'text')) return
+  event.preventDefault(); event.stopPropagation()
+  const target = canvas.value
+  const bounds = target.getBoundingClientRect()
+  const x = Math.max(0, Math.min(target.width - 1, Math.floor((event.clientX - bounds.left) * target.width / bounds.width)))
+  const y = Math.max(0, Math.min(target.height - 1, Math.floor((event.clientY - bounds.top) * target.height / bounds.height)))
+  const pixels = target.getContext('2d')?.getImageData(x, y, 1, 1).data
+  if (!pixels) return
+  checkpoint()
+  edit.color = `#${Array.from(pixels.slice(0, 3)).map(value => value.toString(16).padStart(2, '0')).join('')}`
+  pickingColor.value = false
+  note.value = `${edit.color.toUpperCase()} rengi seçili metne uygulandı.`
+}
+function selectExisting(hit: TextHit, event: MouseEvent) {
+  if (pickingColor.value) return
+  event.stopPropagation()
+  const existing = edits.value.find(e => e.kind === 'replaceText' && e.page === hit.page && e.original === hit.text && e.occurrence === hit.occurrence)
+  if (existing) { selected.value = existing.id; tool.value = 'select'; return }
+  const color = hit.color || (canvas.value ? sampleTextColor(canvas.value, hit) : undefined) || '#000000'
+  if (!hit.originalFontName) { error.value = 'Bu metnin orijinal fontu belirlenemedi; görünümü bozmadan düzenlenemiyor.'; return }
+  error.value = ''
+  checkpoint()
+  const id = nextId.value++
+  const item = replacementFor(hit, textHits.value.filter(other => other.page === hit.page), id, hit.page, fonts, pageWidth.value)
+  const edit: ReplaceEdit = { ...item, kind: 'replaceText', original: hit.text, occurrence: hit.occurrence,
+    text: hit.text, size: hit.size, color, sourceColor: color }
+  edits.value.push(edit)
+  loadInstalledFont(edit.originalFontName)
+  selected.value = id
+  tool.value = 'select'
+  note.value = 'Sağ panelden metni, boyutu ve rengi değiştirin. Orijinal font, kalınlık ve renk korunur.'
 }
 function setPage(n: number) { if (visiblePages.value.includes(n)) { page.value = n; selected.value = null } }
 function step(delta: number) { const i = visiblePages.value.indexOf(page.value); setPage(visiblePages.value[i + delta] ?? page.value) }
 function onPageClick(event: MouseEvent) {
   contextMenu.value = null
+  if (pickingColor.value) return
   if (!pdf.value || tool.value === 'select' || tool.value === 'editText') { selected.value = null; return }
   const rect = pageHost.value!.getBoundingClientRect()
   const x = Math.max(0, Math.min(.98, (event.clientX - rect.left) / rect.width))
@@ -225,10 +312,11 @@ async function onImage(event: Event) {
   ;(event.target as HTMLInputElement).value = ''
 }
 function startDrag(event: PointerEvent, edit: Edit, resize = false) {
+  if (pickingColor.value) return
   event.stopPropagation()
   beginEdit()
   selected.value = edit.id
-  drag.value = { id: edit.id, startX: event.clientX, startY: event.clientY, x: edit.x, y: edit.y, width: edit.width, height: edit.height, resize }
+  drag.value = { id: edit.id, startX: event.clientX, startY: event.clientY, x: edit.x, y: edit.y, width: edit.width, height: edit.height, size: 'size' in edit ? edit.size : 0, resize }
   const element = (event.currentTarget as HTMLElement).closest<HTMLElement>('.pdf-edit')
   element?.setPointerCapture(event.pointerId)
 }
@@ -238,7 +326,10 @@ function moveDrag(event: PointerEvent) {
   if (!e) return
   const dx = (event.clientX - drag.value.startX) / pageWidth.value
   const dy = (event.clientY - drag.value.startY) / pageHeight.value
-  if (drag.value.resize) { e.width = Math.max(.025, Math.min(1 - e.x, drag.value.width + dx)); e.height = Math.max(.018, Math.min(1 - e.y, drag.value.height + dy)); guides.value = {} }
+  if (drag.value.resize && e.kind === 'replaceText') {
+    e.width = Math.max(.01, Math.min(1 - e.x, drag.value.width + dx)); e.height = Math.max(.005, Math.min(1 - e.y, drag.value.height + dy))
+    e.size = Math.max(1, drag.value.size * e.height / drag.value.height); guides.value = {}
+  } else if (drag.value.resize) { e.width = Math.max(.025, Math.min(1 - e.x, drag.value.width + dx)); e.height = Math.max(.018, Math.min(1 - e.y, drag.value.height + dy)); guides.value = {} }
   else {
     e.x = Math.max(0, Math.min(1 - e.width, drag.value.x + dx)); e.y = Math.max(0, Math.min(1 - e.height, drag.value.y + dy))
     const toleranceX = 6 / pageWidth.value, toleranceY = 6 / pageHeight.value
@@ -313,7 +404,13 @@ async function confirmSave() {
   if (!draft || draft.checking || draft.exists || draft.message || !draft.path || busy.value) return
   try {
     error.value = ''; busy.value = true
-    const result = await invoke<SaveResult>('save_pdf', { source: source.value, directory: saveDirectory.value, filename: draft.filename.trim(), edits: edits.value.filter(e => e.kind !== 'replaceText' || e.text !== e.original).map(({ id: _id, width, height, ...rest }) => rest.kind === 'text' || rest.kind === 'replaceText' ? rest : { ...rest, width, height }), deletedPages: deleted.value, compress: draft.compress })
+    // Existing text is rewritten with its own embedded font (same engine as the web editor);
+    // new text, images and covers are then added by the desktop backend.
+    const replacements = edits.value.filter(isReplacement).filter(replacementChanged)
+    const pdfSource = replacements.length
+      ? toBase64(await exportPdf(toBytes(source.value), replacements, [], false, { resolveFont: installedFont }))
+      : source.value
+    const result = await invoke<SaveResult>('save_pdf', { source: pdfSource, directory: saveDirectory.value, filename: draft.filename.trim(), edits: edits.value.filter(e => e.kind !== 'replaceText').map(({ id: _id, width, height, ...rest }) => rest.kind === 'text' ? rest : { ...rest, width, height }), deletedPages: deleted.value, compress: draft.compress })
     const sizes = draft.compress ? ` (${formatBytes(result.before_bytes)} → ${formatBytes(result.after_bytes)})` : ''
     lastSaved.value = result.path
     await load(await invoke<string>('read_pdf', { path: result.path }), result.path)
@@ -364,15 +461,16 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
         <div v-if="pdf" class="mt-4 border-t pt-3"><button class="toolbar-button text-red-600" :disabled="visiblePages.length <= 1" @click="deletePage"><Trash2 :size="16" /> Sayfayı sil</button></div>
       </aside>
       <main class="flex min-w-0 flex-1 flex-col"><div v-if="pdf" class="flex h-11 items-center justify-center gap-3 border-b border-slate-200 bg-white text-sm"><button :disabled="page === visiblePages[0]" @click="step(-1)"><ChevronLeft :size="18" /></button><span class="text-slate-600">{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="page === visiblePages[visiblePages.length - 1]" @click="step(1)"><ChevronRight :size="18" /></button></div>
-        <div ref="scrollHost" class="min-h-0 flex-1 overflow-auto p-8"><div v-if="pdf" ref="pageHost" class="relative mx-auto bg-white shadow-[0_12px_50px_rgba(19,39,72,.16)]" :style="{ width: pageWidth + 'px', height: pageHeight + 'px' }" @click="onPageClick"><canvas ref="canvas" class="block" />
+        <div ref="scrollHost" class="min-h-0 flex-1 overflow-auto p-8"><div v-if="pdf" ref="pageHost" class="relative mx-auto bg-white shadow-[0_12px_50px_rgba(19,39,72,.16)]" :class="{ 'cursor-crosshair': pickingColor }" :style="{ width: pageWidth + 'px', height: pageHeight + 'px' }" @click.capture="pickColor" @click="onPageClick"><canvas ref="canvas" class="block" />
+          <span v-for="e in currentEdits.filter(item => isReplacement(item) && replacementChanged(item))" :key="`mask-${e.id}`" class="pointer-events-none absolute bg-white" :style="maskStyle(e as ReplaceEdit)" />
           <div v-if="guides.x !== undefined" class="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-fuchsia-500" :style="{ left: guides.x * 100 + '%' }" /><div v-if="guides.y !== undefined" class="pointer-events-none absolute left-0 right-0 z-30 h-px bg-fuchsia-500" :style="{ top: guides.y * 100 + '%' }" />
           <button v-for="hit in textHits.filter(h => h.page === page)" :key="`${hit.page}-${hit.occurrence}-${hit.text}`" class="absolute border border-transparent p-0 text-left hover:rounded hover:border-blue-500 hover:bg-blue-100/20" :class="tool === 'select' || tool === 'editText' ? 'cursor-text' : 'pointer-events-none'" :style="{ left: hit.x * 100 + '%', top: hit.y * 100 + '%', width: hit.width * 100 + '%', height: hit.height * 100 + '%' }" :title="`Düzenle: ${hit.text}`" @click="selectExisting(hit, $event)" />
-          <div v-for="e in currentEdits" :key="e.id" class="pdf-edit absolute select-none overflow-visible border" :class="selected === e.id ? 'border-blue-500' : 'border-transparent hover:border-blue-300'" :style="{ left: e.x * 100 + '%', top: e.y * 100 + '%', width: e.width * 100 + '%', height: e.height * 100 + '%', cursor: e.kind === 'replaceText' ? 'text' : 'move' }" @pointerdown="e.kind !== 'replaceText' && startDrag($event, e)" @pointermove="moveDrag" @pointerup="endDrag" @click.stop="selected = e.id" @contextmenu.prevent.stop="selected = e.id; contextMenu = { x: $event.clientX, y: $event.clientY, id: e.id }">
-            <span v-if="e.kind === 'replaceText'" class="block h-full w-full overflow-hidden whitespace-nowrap" :class="e.text !== e.original ? 'bg-white' : 'bg-transparent'" :style="{ fontSize: Math.min(e.size * zoom, e.height * pageHeight / 1.1) + 'px', fontFamily: e.fontFamily, lineHeight: 1.1 }">{{ e.text !== e.original ? e.text : '' }}</span>
+          <div v-for="e in currentEdits" :key="e.id" class="pdf-edit absolute touch-none select-none overflow-visible" :class="e.kind === 'replaceText' ? (selected === e.id ? 'outline outline-2 outline-blue-500' : 'hover:outline hover:outline-1 hover:outline-blue-300') : ['border', selected === e.id ? 'border-blue-500' : 'border-transparent hover:border-blue-300']" :style="{ left: e.x * 100 + '%', top: e.y * 100 + '%', width: e.width * 100 + '%', height: e.height * 100 + '%', cursor: pickingColor ? 'crosshair' : 'move' }" @pointerdown="startDrag($event, e)" @pointermove="moveDrag" @pointerup="endDrag" @click.stop="selected = e.id" @contextmenu.prevent.stop="selected = e.id; contextMenu = { x: $event.clientX, y: $event.clientY, id: e.id }">
+            <template v-if="e.kind === 'replaceText'"><template v-if="replacementChanged(e)"><canvas v-if="previewFont(e, fonts)" class="replacement-canvas pointer-events-none absolute left-0 top-0 block" :data-id="e.id" /><span v-else class="pointer-events-none absolute left-0 top-0 block h-full w-full overflow-visible whitespace-pre leading-[1.1]" :style="replacementStyle(e)">{{ previewText(e, fonts) }}</span></template></template>
             <span v-else-if="e.kind === 'text'" class="block whitespace-pre-line" :style="{ fontSize: e.size * zoom + 'px', fontFamily: e.fontFamily, color: e.color, lineHeight: 1.25, fontWeight: e.bold ? 'bold' : 'normal', fontStyle: e.italic ? 'italic' : 'normal', textDecoration: e.underline ? 'underline' : 'none' }">{{ e.text }}</span>
             <img v-else-if="e.kind === 'image'" :src="'data:image/png;base64,' + e.data" class="h-full w-full object-fill" draggable="false" />
             <div v-else class="h-full w-full bg-white" />
-            <div v-if="selected === e.id && e.kind !== 'replaceText'" class="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-blue-600" @pointerdown.stop="startDrag($event, e, true)" @click.stop="selected = e.id" />
+            <div v-if="selected === e.id" class="absolute -bottom-1.5 -right-1.5 z-10 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-blue-600" @pointerdown.stop="startDrag($event, e, true)" @click.stop="selected = e.id" />
           </div>
         </div><div v-else class="mx-auto mt-[12vh] max-w-md rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm"><div class="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-50 text-blue-600"><FilePlus2 :size="32" /></div><h2 class="text-xl font-bold">PDF dosyanızı açın</h2><p class="mt-2 text-sm leading-6 text-slate-500">Metin, görsel, imza ve kaşe ekleyin. Düzenlediğiniz belgeyi yeni bir PDF olarak kaydedin.</p><button class="mt-6 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white" @click="openPdf">PDF Aç</button></div></div>
       </main>
@@ -387,10 +485,12 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
             <div v-if="current.kind === 'text'" class="flex gap-1 rounded-lg border border-slate-200 p-1"><button class="format-button" :class="{ 'bg-blue-100 text-blue-700': current.bold }" title="Kalın" @click="changeTextStyle('bold')"><Bold :size="17" /></button><button class="format-button" :class="{ 'bg-blue-100 text-blue-700': current.italic }" title="İtalik" @click="changeTextStyle('italic')"><Italic :size="17" /></button><button class="format-button" :class="{ 'bg-blue-100 text-blue-700': current.underline }" title="Altı çizili" @click="changeTextStyle('underline')"><Underline :size="17" /></button></div>
             <label v-if="current.kind === 'text' || current.kind === 'replaceText'" class="block text-xs text-slate-500">Yeni metin<textarea ref="textInput" v-model="current.text" rows="3" class="mt-1 w-full rounded-lg border border-slate-200 p-2 text-sm" @focus="beginEdit" @blur="finishEdit" /></label>
             <label v-if="current.kind === 'text'" class="block text-xs text-slate-500">Yazı boyutu<input v-model.number="current.size" type="number" min="6" max="96" class="mt-1 w-full rounded-lg border border-slate-200 p-2" @focus="beginEdit" @blur="finishEdit" /></label>
-            <label v-if="current.kind === 'text'" class="block text-xs text-slate-500">Renk<input v-model="current.color" type="color" class="mt-1 block h-9 w-full" @focus="beginEdit" @blur="finishEdit" /></label>
+            <label v-if="current.kind === 'replaceText'" class="block text-xs text-slate-500">Yazı boyutu (pt)<input :value="Math.round(current.size * 10) / 10" type="number" min="1" max="200" step=".5" class="mt-1 w-full rounded-lg border border-slate-200 p-2" @focus="beginEdit" @blur="finishEdit" @input="changeReplacementSize(current, $event)" /></label>
+            <div v-if="current.kind === 'text' || current.kind === 'replaceText'" class="block text-xs text-slate-500">Renk<div class="mt-1 flex items-center gap-2"><input v-model="current.color" type="color" class="block h-9 w-14" @focus="beginEdit" @blur="finishEdit" /><button type="button" class="flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-xs font-semibold" :class="pickingColor ? 'border-blue-400 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600'" title="PDF üzerinden renk seç" @click="startColorPick"><Pipette :size="15" /> Damlalık</button></div></div>
+            <p v-if="current.kind === 'replaceText'" class="rounded-lg bg-slate-50 p-2 text-[11px] leading-4 text-slate-500">Font: <strong class="break-all font-semibold text-slate-700">{{ current.originalFontName?.replace(/^[A-Z]{6}\+/, '') || 'bilinmiyor' }}</strong><br>Orijinal font, kalınlık ve renk korunur. Taşımak için sürükleyin, köşeden boyutlandırın.</p>
             <label v-if="current.kind === 'text'" class="block text-xs text-slate-500"><span class="flex items-center gap-1"><Link2 :size="14" /> Bağlantı adresi</span><input v-model="current.link" type="url" placeholder="https://..." class="mt-1 w-full rounded-lg border border-slate-200 p-2 text-sm" @focus="beginEdit" @blur="finishEdit" /></label>
             <p v-if="current.kind === 'text'" class="text-[11px] leading-4 text-slate-400">Biçimlendirme tüm metin katmanına uygulanır. Bağlantı kaydedilen PDF'de tıklanabilir.</p>
-            <p v-if="current.kind === 'replaceText'" class="text-xs leading-5 text-slate-400">Kaydederken PDF içindeki yazı değiştirilir. Özel kodlanmış metinlerde işlem desteklenmeyebilir.</p>
+            <p v-if="current.kind === 'replaceText'" class="text-xs leading-5 text-slate-400">Orijinal yazı PDF içinde beyaz alanla örtülür; gizli bilgi silmek için kullanmayın.</p>
             <p v-else class="text-xs leading-5 text-slate-400">Taşımak için sürükleyin. Boyutlandırmak için sağ alt köşeyi kullanın.</p>
             <button class="toolbar-button text-red-600" @click="removeEdit(current.id)"><Trash2 :size="16" /> {{ current.kind === 'replaceText' ? 'Değişikliği geri al' : 'Öğeyi sil' }}</button>
           </div>
