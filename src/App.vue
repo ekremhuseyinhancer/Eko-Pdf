@@ -8,7 +8,7 @@ import { fetchReleaseNotes, findUpdate, installUpdate, notesBetween, RELEASE_NOT
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import ekoLogo from './assets/eko-pdf-logo.png'
-import { exportPdf, replacementChanged, type Annotation } from './web-pdf'
+import { exportPdf, replacementChanged, standardFontName, type Annotation } from './web-pdf'
 import { boldFontName, clearFontCache, createFontCache, drawReplacementPreview, fallbackFontFamily, italicFontName,
   previewFont, previewText, readTextHits, replacementFor, sampleTextColor, type SourceTextHit } from './pdf-text'
 import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye, Pipette, Download } from 'lucide-vue-next'
@@ -124,6 +124,26 @@ function toBytes(base64: string) {
   const bytes = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   return bytes
+}
+/** Shows new text in the font it is saved with (installed Arial / Times New Roman / Courier New). */
+function newTextFamily(family?: string) {
+  const standard = standardFontName(family, false, false)
+  const stack = standard.startsWith('Times') ? 'Times New Roman", "Liberation Serif", "Times", serif'
+    : standard.startsWith('Courier') ? 'Courier New", "Liberation Mono", "Courier", monospace'
+    : 'Arial", "Liberation Sans", "Helvetica", sans-serif'
+  return `"${stack.replace(/, (serif|sans-serif|monospace)$/, ', "Eko PDF Noto Latin", "Eko PDF Noto Ext", $1')}`
+}
+/** PNG and JPEG embed as they are; other formats (WebP, GIF…) are converted to PNG first. */
+async function embeddableImage(base64: string): Promise<Uint8Array> {
+  const bytes = toBytes(base64)
+  if ((bytes[0] === 0x89 && bytes[1] === 0x50) || (bytes[0] === 0xff && bytes[1] === 0xd8)) return bytes
+  const bitmap = await createImageBitmap(new Blob([bytes]))
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width; canvas.height = bitmap.height
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
+  if (!blob) throw new Error('Görsel PDF\'ye eklenemedi.')
+  return new Uint8Array(await blob.arrayBuffer())
 }
 function toBase64(bytes: Uint8Array) {
   let binary = ''
@@ -428,13 +448,21 @@ async function confirmSave() {
   if (!draft || draft.checking || draft.exists || draft.message || !draft.path || busy.value) return
   try {
     error.value = ''; busy.value = true
-    // Existing text is rewritten with its own embedded font (same engine as the web editor);
-    // new text, images and covers are then added by the desktop backend.
-    const replacements = edits.value.filter(isReplacement).filter(replacementChanged)
-    const pdfSource = replacements.length
-      ? toBase64(await exportPdf(toBytes(source.value), replacements, [], false, { resolveFont: installedFont }))
+    // Every edit is drawn by the same engine as the web editor, in layer order, with Unicode fonts;
+    // the desktop backend then writes the file, deletes pages and compresses.
+    const layers: Annotation[] = []
+    for (const e of edits.value) {
+      if (isReplacement(e)) { if (replacementChanged(e)) layers.push(e); continue }
+      const box = { id: e.id, page: e.page, x: e.x, y: e.y, width: e.width, height: e.height }
+      if (e.kind === 'text') layers.push({ ...box, type: 'text', text: e.text, size: e.size, color: e.color, fontFamily: e.fontFamily,
+        style: { bold: e.bold, italic: e.italic, underline: e.underline, link: e.link } })
+      else if (e.kind === 'cover') layers.push({ ...box, type: 'cover', color: '#ffffff' })
+      else layers.push({ ...box, type: 'image', data: await embeddableImage(e.data) })
+    }
+    const pdfSource = layers.length
+      ? toBase64(await exportPdf(toBytes(source.value), layers, [], false, { resolveFont: installedFont }))
       : source.value
-    const result = await invoke<SaveResult>('save_pdf', { source: pdfSource, directory: saveDirectory.value, filename: draft.filename.trim(), edits: edits.value.filter(e => e.kind !== 'replaceText').map(({ id: _id, width, height, ...rest }) => rest.kind === 'text' ? rest : { ...rest, width, height }), deletedPages: deleted.value, compress: draft.compress })
+    const result = await invoke<SaveResult>('save_pdf', { source: pdfSource, directory: saveDirectory.value, filename: draft.filename.trim(), edits: [], deletedPages: deleted.value, compress: draft.compress })
     const sizes = draft.compress ? ` (${formatBytes(result.before_bytes)} → ${formatBytes(result.after_bytes)})` : ''
     lastSaved.value = result.path
     await load(await invoke<string>('read_pdf', { path: result.path }), result.path)
@@ -511,7 +539,7 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
           <button v-for="hit in textHits.filter(h => h.page === page)" :key="`${hit.page}-${hit.occurrence}-${hit.text}`" class="absolute border border-transparent p-0 text-left hover:rounded hover:border-blue-500 hover:bg-blue-100/20" :class="tool === 'select' || tool === 'editText' ? 'cursor-text' : 'pointer-events-none'" :style="{ left: hit.x * 100 + '%', top: hit.y * 100 + '%', width: hit.width * 100 + '%', height: hit.height * 100 + '%' }" :title="`Düzenle: ${hit.text}`" @click="selectExisting(hit, $event)" />
           <div v-for="e in currentEdits" :key="e.id" class="pdf-edit absolute touch-none select-none overflow-visible" :class="e.kind === 'replaceText' ? (selected === e.id ? 'outline outline-2 outline-blue-500' : 'hover:outline hover:outline-1 hover:outline-blue-300') : ['border', selected === e.id ? 'border-blue-500' : 'border-transparent hover:border-blue-300']" :style="{ left: e.x * 100 + '%', top: e.y * 100 + '%', width: e.width * 100 + '%', height: e.height * 100 + '%', cursor: pickingColor ? 'crosshair' : 'move' }" @pointerdown="startDrag($event, e)" @pointermove="moveDrag" @pointerup="endDrag" @click.stop="selected = e.id" @contextmenu.prevent.stop="selected = e.id; contextMenu = { x: $event.clientX, y: $event.clientY, id: e.id }">
             <template v-if="e.kind === 'replaceText'"><template v-if="replacementChanged(e)"><canvas v-if="previewFont(e, fonts)" class="replacement-canvas pointer-events-none absolute left-0 top-0 block" :data-id="e.id" /><span v-else class="pointer-events-none absolute left-0 top-0 block h-full w-full overflow-visible whitespace-pre leading-[1.1]" :style="replacementStyle(e)">{{ previewText(e, fonts) }}</span></template></template>
-            <span v-else-if="e.kind === 'text'" class="block whitespace-pre-line" :style="{ fontSize: e.size * zoom + 'px', fontFamily: e.fontFamily, color: e.color, lineHeight: 1.25, fontWeight: e.bold ? 'bold' : 'normal', fontStyle: e.italic ? 'italic' : 'normal', textDecoration: e.underline ? 'underline' : 'none' }">{{ e.text }}</span>
+            <span v-else-if="e.kind === 'text'" class="block whitespace-pre" :style="{ fontSize: e.size * zoom + 'px', fontFamily: newTextFamily(e.fontFamily), color: e.color, lineHeight: 1.25, fontWeight: e.bold ? 'bold' : 'normal', fontStyle: e.italic ? 'italic' : 'normal', textDecoration: e.underline ? 'underline' : 'none' }">{{ e.text }}</span>
             <img v-else-if="e.kind === 'image'" :src="'data:image/png;base64,' + e.data" class="h-full w-full object-fill" draggable="false" />
             <div v-else class="h-full w-full bg-white" />
             <div v-if="selected === e.id" class="absolute -bottom-1.5 -right-1.5 z-10 h-3 w-3 cursor-nwse-resize rounded-sm border border-white bg-blue-600" @pointerdown.stop="startDrag($event, e, true)" @click.stop="selected = e.id" />

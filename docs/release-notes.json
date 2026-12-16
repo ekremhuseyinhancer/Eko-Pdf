@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.1.4",
+    "date": "2026-12-16",
+    "title": "Yeni eklenen yazıda Türkçe harfler düzgün kaydediliyor",
+    "sections": [
+      {
+        "title": "Düzeltmeler",
+        "items": [
+          "Masaüstünde “Metin” ile eklenen yazı kaydedilince Türkçe harfler bozuluyordu (ör. “Gö” yerine “GÃ¶”), ş, ğ, ı gibi harfler hiç çıkmıyordu. Artık yazı bilgisayardaki Arial, Times New Roman veya Courier New fontuyla kaydediliyor; harfler birebir korunuyor.",
+          "Eklenen yazının kalın, italik, altı çizili ve bağlantı ayarları kaydedilen PDF’de korunuyor.",
+          "Ekrandaki önizleme kaydedilecek fontla gösteriliyor ve satırlar kaydedilen PDF’deki gibi duruyor.",
+          "Uygulama içi güncelleme dosyaları (imzalar) artık her sürümle birlikte yayınlanıyor."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.3",
     "date": "2026-12-16",
     "title": "Yazı düzenlemede font, kalınlık ve renk korunuyor",
