@@ -153,6 +153,18 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(windows)]
+    fn windows_has_turkish_capable_stand_ins_for_new_text() {
+        // New text layers ask for these names; Windows must answer with Arial, Times New Roman, Courier New.
+        for name in ["Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique", "Times-Roman", "Times-Bold", "Courier"] {
+            let bytes = find(name).unwrap_or_else(|| panic!("{name} not found"));
+            let table_count = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+            let has_cmap = (0..table_count).any(|i| &bytes[12 + i * 16..16 + i * 16] == b"cmap");
+            assert!(has_cmap, "{name} has no cmap table");
+        }
+    }
+
+    #[test]
     fn normalizes_subset_prefixes_and_punctuation() {
         assert_eq!(normalize("ABCDEF+Arial-BoldMT"), "arialboldmt");
         assert_eq!(normalize("Times New Roman,Bold"), "timesnewromanbold");

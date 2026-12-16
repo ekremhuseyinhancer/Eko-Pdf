@@ -1,4 +1,4 @@
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFStream,
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFStream, PDFString,
   beginText, decodePDFRawStream, degrees, endText, popGraphicsState, pushGraphicsState, rgb,
   setFillingRgbColor, setFontAndSize, setTextMatrix, showText, type PDFFont } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
@@ -21,6 +21,8 @@ export type Annotation = {
   maskBottom?: number;
   /** Horizontal shear of the original text matrix (synthetic italic), as tan(angle). */
   skew?: number;
+  /** Formatting of a newly added text layer (desktop editor). */
+  style?: { bold?: boolean; italic?: boolean; underline?: boolean; link?: string };
 }
 
 export type ExportOptions = {
@@ -85,6 +87,16 @@ function originalFontResource(doc: PDFDocument, page: ReturnType<PDFDocument['ge
   return null
 }
 
+/** Standard PDF font name for a CSS family and style; the installed copy is looked up by this name. */
+export function standardFontName(family: string | undefined, bold: boolean, italic: boolean): string {
+  const name = (family || '').toLowerCase()
+  if (name.includes('courier') || name.includes('mono'))
+    return bold && italic ? 'Courier-BoldOblique' : bold ? 'Courier-Bold' : italic ? 'Courier-Oblique' : 'Courier'
+  if (name.includes('times') || (name.includes('serif') && !name.includes('sans')))
+    return bold && italic ? 'Times-BoldItalic' : bold ? 'Times-Bold' : italic ? 'Times-Italic' : 'Times-Roman'
+  return bold && italic ? 'Helvetica-BoldOblique' : bold ? 'Helvetica-Bold' : italic ? 'Helvetica-Oblique' : 'Helvetica'
+}
+
 export async function exportPdf(source: Uint8Array, annotations: Annotation[], removed: number[], compact: boolean,
   options: ExportOptions = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.load(source.slice(), { updateMetadata: false })
@@ -129,6 +141,50 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const bytes = annotation.data.slice()
       const picture = bytes[0] === 0x89 ? await doc.embedPng(bytes) : await doc.embedJpg(bytes)
       page.drawImage(picture, { x, y, width: boxWidth, height: boxHeight })
+    } else if (annotation.type === 'text' && annotation.style && annotation.originalText === undefined) {
+      // New text layer: Unicode fonts (installed Arial/Times/Courier, else Noto) so Turkish letters survive.
+      const { bold = false, italic = false, underline = false, link = '' } = annotation.style
+      const text = annotation.text || ''
+      const standard = standardFontName(annotation.fontFamily, bold, italic)
+      let installed = await installedFont(standard)
+      if (installed) {
+        const characters = new Set(installed.getCharacterSet())
+        if ([...text].some(char => char !== '\n' && !characters.has(char.codePointAt(0)!))) installed = null
+      }
+      const [regular, wide] = bold && !installed
+        ? [await replacementFont('noto-bold', boldLatinUrl), await replacementFont('noto-bold-ext', boldLatinExtUrl)]
+        : [latin, extended]
+      const regularCharacters = regular === latin ? latinCharacters : new Set(regular.getCharacterSet())
+      const wideCharacters = wide === extended ? extendedCharacters : new Set(wide.getCharacterSet())
+      const size = annotation.size || 16
+      const color = colorFromHex(annotation.color || '#142236')
+      const skew = italic && !installed ? degrees(12) : undefined
+      const top = (1 - annotation.y) * height
+      let widest = 0
+      const lines = text.split('\n')
+      lines.forEach((line, index) => {
+        const baseline = top - size - index * size * 1.25
+        const runs = installed ? [{ text: line, font: installed }] : textRuns(line, regular, wide, regularCharacters, wideCharacters)
+        let offset = 0
+        for (const run of runs) {
+          if (!run.text) continue
+          page.drawText(run.text, { x: x + offset, y: baseline, size, font: run.font, color, ...(skew ? { ySkew: skew } : {}) })
+          offset += run.font.widthOfTextAtSize(run.text, size)
+        }
+        widest = Math.max(widest, offset)
+        if (underline && offset > 0) page.drawLine({ start: { x, y: baseline - size * .13 }, end: { x: x + offset, y: baseline - size * .13 },
+          thickness: Math.max(.5, size * .06), color })
+      })
+      const address = link.trim()
+      if (address) {
+        if (!/^https?:\/\//i.test(address)) throw new Error('Bağlantı http:// veya https:// ile başlamalı')
+        const bottom = top - size - (lines.length - 1) * size * 1.25 - size * .3
+        const annotationRef = doc.context.register(doc.context.obj({
+          Type: 'Annot', Subtype: 'Link', Rect: [x, bottom, x + widest, top], Border: [0, 0, 0],
+          A: { S: 'URI', URI: PDFString.of(address) },
+        }))
+        page.node.addAnnot(annotationRef)
+      }
     } else if (annotation.type === 'text') {
       if (annotation.originalText !== undefined && !replacementChanged(annotation)) continue
       if (annotation.originalText !== undefined) {
