@@ -10,7 +10,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import ekoLogo from './assets/eko-pdf-logo.png'
 import { exportPdf, replacementChanged, standardFontName, type Annotation } from './web-pdf'
 import { boldFontName, clearFontCache, createFontCache, drawReplacementPreview, fallbackFontFamily, italicFontName,
-  previewFont, previewText, readTextHits, replacementFor, sampleTextColor, type SourceTextHit } from './pdf-text'
+  previewFont, previewText, readTextHits, replacementFor, sampleBackground, sampleTextColor, type SourceTextHit } from './pdf-text'
 import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye, Pipette, Download } from 'lucide-vue-next'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
@@ -256,7 +256,7 @@ function drawPreviews() {
 function maskStyle(edit: ReplaceEdit) {
   const top = Math.min(edit.sourceY ?? edit.y, edit.maskTop ?? edit.y)
   const bottom = Math.max((edit.sourceY ?? edit.y) + (edit.sourceHeight ?? edit.height), edit.maskBottom ?? 0)
-  return { left: (edit.sourceX ?? edit.x) * 100 + '%', top: top * 100 + '%', width: (edit.sourceWidth ?? edit.width) * 100 + '%', height: (bottom - top) * 100 + '%' }
+  return { left: (edit.sourceX ?? edit.x) * 100 + '%', top: top * 100 + '%', width: (edit.sourceWidth ?? edit.width) * 100 + '%', height: (bottom - top) * 100 + '%', backgroundColor: edit.background || '#ffffff' }
 }
 function replacementStyle(edit: ReplaceEdit) {
   return { fontSize: `${edit.size * zoom.value}px`, color: edit.color, fontFamily: fallbackFontFamily(edit),
@@ -303,7 +303,7 @@ function selectExisting(hit: TextHit, event: MouseEvent) {
   const id = nextId.value++
   const item = replacementFor(hit, textHits.value.filter(other => other.page === hit.page), id, hit.page, fonts, pageWidth.value)
   const edit: ReplaceEdit = { ...item, kind: 'replaceText', original: hit.text, occurrence: hit.occurrence,
-    text: hit.text, size: hit.size, color, sourceColor: color }
+    text: hit.text, size: hit.size, color, sourceColor: color, background: canvas.value ? sampleBackground(canvas.value, hit) : undefined }
   edits.value.push(edit)
   loadInstalledFont(edit.originalFontName)
   selected.value = id
@@ -562,7 +562,7 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
             <p v-if="current.kind === 'replaceText'" class="rounded-lg bg-slate-50 p-2 text-[11px] leading-4 text-slate-500">Font: <strong class="break-all font-semibold text-slate-700">{{ current.originalFontName?.replace(/^[A-Z]{6}\+/, '') || 'bilinmiyor' }}</strong><br>Orijinal font, kalınlık ve renk korunur. Taşımak için sürükleyin, köşeden boyutlandırın.</p>
             <label v-if="current.kind === 'text'" class="block text-xs text-slate-500"><span class="flex items-center gap-1"><Link2 :size="14" /> Bağlantı adresi</span><input v-model="current.link" type="url" placeholder="https://..." class="mt-1 w-full rounded-lg border border-slate-200 p-2 text-sm" @focus="beginEdit" @blur="finishEdit" /></label>
             <p v-if="current.kind === 'text'" class="text-[11px] leading-4 text-slate-400">Biçimlendirme tüm metin katmanına uygulanır. Bağlantı kaydedilen PDF'de tıklanabilir.</p>
-            <p v-if="current.kind === 'replaceText'" class="text-xs leading-5 text-slate-400">Orijinal yazı PDF içinde beyaz alanla örtülür; gizli bilgi silmek için kullanmayın.</p>
+            <p v-if="current.kind === 'replaceText'" class="text-xs leading-5 text-slate-400">Eski yazı kaydederken PDF’ten silinir. Bulunamayan nadir durumlarda arka plan rengiyle örtülür.</p>
             <p v-else class="text-xs leading-5 text-slate-400">Taşımak için sürükleyin. Boyutlandırmak için sağ alt köşeyi kullanın.</p>
             <button class="toolbar-button text-red-600" @click="removeEdit(current.id)"><Trash2 :size="16" /> {{ current.kind === 'replaceText' ? 'Değişikliği geri al' : 'Öğeyi sil' }}</button>
           </div>

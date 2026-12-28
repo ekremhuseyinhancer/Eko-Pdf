@@ -5,7 +5,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import logo from './assets/eko-pdf-logo.png'
 import { exportPdf, replacementChanged, type Annotation } from './web-pdf'
 import { boldFontName, clearFontCache, createFontCache, drawReplacementPreview, fallbackFontFamily, italicFontName,
-  previewFont as cachedPreviewFont, previewText as cachedPreviewText, readTextHits, replacementFor, sampleTextColor,
+  previewFont as cachedPreviewFont, previewText as cachedPreviewText, readTextHits, replacementFor, sampleBackground, sampleTextColor,
   type SourceTextHit } from './pdf-text'
 import { ArrowLeft, ChevronLeft, ChevronRight, Download, Pipette, FilePlus2, FolderOpen, ImagePlus, Layers, MousePointer2, Redo2, Trash2, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-vue-next'
 
@@ -111,9 +111,9 @@ function selectExisting(hit: TextHit, event: MouseEvent) {
   remember()
   const id = nextId++
   annotations.value.push({ ...replacementFor(hit, textHits.value, id, page.value, fonts, canvas.value?.clientWidth || 595),
-    color, sourceColor: color })
+    color, sourceColor: color, background: canvas.value ? sampleBackground(canvas.value, hit) : undefined })
   selected.value = id
-  message.value = 'Metni sağdan düzenle. Orijinal metin PDF içinde kalır; gizli bilgi silmek için kullanma.'
+  message.value = 'Metni sağdan düzenle. Eski yazı kaydederken PDF’ten silinir.'
 }
 function originalFontFamily(item: Annotation) {
   const embedded = previewFont(item)
@@ -133,7 +133,7 @@ function maskStyle(item: Annotation) {
   const top = Math.min(item.sourceY ?? item.y, item.maskTop ?? item.y)
   const bottom = Math.max((item.sourceY ?? item.y) + (item.sourceHeight ?? item.height), item.maskBottom ?? 0)
   return { left: `${(item.sourceX ?? item.x) * 100}%`, top: `${top * 100}%`,
-    width: `${(item.sourceWidth ?? item.width) * 100}%`, height: `${(bottom - top) * 100}%` }
+    width: `${(item.sourceWidth ?? item.width) * 100}%`, height: `${(bottom - top) * 100}%`, backgroundColor: item.background || '#ffffff' }
 }
 function originalFontWeight(item: Annotation) {
   return !previewFont(item) && boldFontName(item.originalFontName) ? 'bold' : 'normal'
