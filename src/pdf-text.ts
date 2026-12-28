@@ -92,6 +92,29 @@ export function sampleTextColor(canvas: HTMLCanvasElement, hit: Pick<SourceTextH
   return `#${color.map(v => v.toString(16).padStart(2, '0')).join('')}`
 }
 
+/** The paper color around a text run (most common pixel on the edges just outside it). */
+export function sampleBackground(canvas: HTMLCanvasElement, hit: Pick<SourceTextHit, 'x' | 'y' | 'width' | 'height'>): string | undefined {
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  if (!context) return undefined
+  const left = Math.max(0, Math.floor(hit.x * canvas.width) - 3), top = Math.max(0, Math.floor(hit.y * canvas.height) - 3)
+  const right = Math.min(canvas.width - 1, Math.ceil((hit.x + hit.width) * canvas.width) + 3)
+  const bottom = Math.min(canvas.height - 1, Math.ceil((hit.y + hit.height) * canvas.height) + 3)
+  if (right <= left || bottom <= top) return undefined
+  const counts = new Map<string, number>()
+  const add = (data: Uint8ClampedArray) => {
+    for (let i = 0; i < data.length; i += 4) {
+      const key = `#${[data[i], data[i + 1], data[i + 2]].map(v => v.toString(16).padStart(2, '0')).join('')}`
+      counts.set(key, (counts.get(key) || 0) + 1)
+    }
+  }
+  add(context.getImageData(left, top, right - left, 1).data)
+  add(context.getImageData(left, bottom, right - left, 1).data)
+  add(context.getImageData(left, top, 1, bottom - top).data)
+  let best: string | undefined, most = 0
+  for (const [color, count] of counts) if (count > most) { most = count; best = color }
+  return best
+}
+
 /** Reads the text runs of a rendered page. Call after `page.render()` finished so fonts are loaded. */
 export async function readTextHits(pdfPage: pdfjs.PDFPageProxy, viewport: pdfjs.PageViewport, zoom: number,
   pageNumber: number, cache: FontCache): Promise<SourceTextHit[]> {
@@ -136,8 +159,10 @@ export async function readTextHits(pdfPage: pdfjs.PDFPageProxy, viewport: pdfjs.
     const height = Math.max(9, bottom - top)
     const inkTop = Math.min(top, transform[5] - size * 1.02)
     const inkBottom = Math.max(bottom, transform[5] + size * .3)
-    const occurrence = occurrences.get(item.str) ?? 0
-    occurrences.set(item.str, occurrence + 1)
+    // Counted per font, matching how the saved PDF looks the run up in the page content.
+    const occurrenceKey = `${item.fontName}\u0000${item.str}`
+    const occurrence = occurrences.get(occurrenceKey) ?? 0
+    occurrences.set(occurrenceKey, occurrence + 1)
     return { text: item.str, x: transform[4] / viewport.width, y: top / viewport.height,
       width: Math.max(12, item.width * zoom) / viewport.width, height: height / viewport.height,
       size: size / zoom, fontFamily: style?.fontFamily, originalFontName: fontNames.get(item.fontName),
@@ -165,7 +190,7 @@ export function replacementFor(hit: SourceTextHit, hits: SourceTextHit[], id: nu
     sourceX: hit.x, sourceY: hit.y, sourceWidth: Math.min(1 - hit.x, Math.max(hit.width, Math.min(hit.inkRight, following) - hit.x)), sourceHeight: hit.height, sourceSize: hit.size,
     sourceColor: hit.color, height: hit.height, text: hit.text, originalText: hit.text, size: hit.size,
     fontFamily: hit.fontFamily, originalFontName: hit.originalFontName, previewFontId: hit.previewFontId,
-    baseline: hit.baseline, skew: hit.skew || undefined, sourceCodes: { ...cache.originalCodes.get(`${page}:${hit.previewFontId || ''}`) },
+    baseline: hit.baseline, skew: hit.skew || undefined, occurrence: hit.occurrence, sourceCodes: { ...cache.originalCodes.get(`${page}:${hit.previewFontId || ''}`) },
     color: hit.color }
 }
 

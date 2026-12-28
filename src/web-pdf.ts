@@ -2,6 +2,7 @@ import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PD
   beginText, decodePDFRawStream, degrees, endText, popGraphicsState, pushGraphicsState, rgb,
   setFillingRgbColor, setFontAndSize, setTextMatrix, showText, type PDFFont } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
+import { fontInfos, removeTextRun } from './pdf-content'
 import latinUrl from '@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff?url'
 import latinExtUrl from '@fontsource/noto-sans/files/noto-sans-latin-ext-400-normal.woff?url'
 import boldLatinUrl from '@fontsource/noto-sans/files/noto-sans-latin-700-normal.woff?url'
@@ -21,6 +22,10 @@ export type Annotation = {
   maskBottom?: number;
   /** Horizontal shear of the original text matrix (synthetic italic), as tan(angle). */
   skew?: number;
+  /** Paper color behind the original text, used when the old text has to be covered instead of deleted. */
+  background?: string;
+  /** Which match of the original text on the page this is (0 = first). */
+  occurrence?: number;
   /** Formatting of a newly added text layer (desktop editor). */
   style?: { bold?: boolean; italic?: boolean; underline?: boolean; link?: string };
 }
@@ -127,6 +132,23 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
     })())
     return replacementFonts.get(key)!
   }
+  // Delete the old glyphs of edited text from the page content itself, before anything is drawn.
+  // The white box is only a fallback for runs that cannot be found (for example inside a form XObject).
+  const removedOriginals = new Set<Annotation>()
+  const removedRuns = new Map<string, number[]>()
+  for (const annotation of annotations) {
+    if (removed.includes(annotation.page) || annotation.type !== 'text' || annotation.originalText === undefined
+      || !replacementChanged(annotation) || !annotation.originalFontName || !annotation.sourceCodes) continue
+    const page = doc.getPage(annotation.page - 1)
+    const fonts = fontInfos(doc, page, annotation.originalFontName)
+    const key = `${annotation.page}:${annotation.originalFontName}:${annotation.originalText}`
+    const occurrence = annotation.occurrence ?? 0
+    const earlier = (removedRuns.get(key) || []).filter(value => value < occurrence).length
+    if (removeTextRun(doc, page, fonts, annotation.originalText, annotation.sourceCodes, occurrence - earlier)) {
+      removedRuns.set(key, [...(removedRuns.get(key) || []), occurrence])
+      removedOriginals.add(annotation)
+    }
+  }
   for (const annotation of annotations) {
     if (removed.includes(annotation.page)) continue
     const page = doc.getPage(annotation.page - 1)
@@ -187,14 +209,15 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       }
     } else if (annotation.type === 'text') {
       if (annotation.originalText !== undefined && !replacementChanged(annotation)) continue
-      if (annotation.originalText !== undefined) {
+      const removedOriginal = removedOriginals.has(annotation)
+      if (annotation.originalText !== undefined && !removedOriginal) {
         const sourceTop = annotation.sourceY ?? annotation.y
         const sourceBottom = Math.max(sourceTop + (annotation.sourceHeight ?? annotation.height), annotation.maskBottom ?? 0)
         const maskTop = Math.min(sourceTop, annotation.maskTop ?? sourceTop)
         page.drawRectangle({ x: (annotation.sourceX ?? annotation.x) * width,
           y: (1 - sourceBottom) * height,
           width: (annotation.sourceWidth ?? annotation.width) * width,
-          height: (sourceBottom - maskTop) * height, color: rgb(1, 1, 1) })
+          height: (sourceBottom - maskTop) * height, color: colorFromHex(annotation.background || '#ffffff') })
       }
       const color = annotation.color || '#18243a'
       const [red, green, blue] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255)

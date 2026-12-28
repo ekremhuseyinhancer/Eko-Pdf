@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.1.5",
+    "date": "2026-12-28",
+    "title": "Düzenlenen yazının eskisi PDF’ten tamamen siliniyor",
+    "sections": [
+      {
+        "title": "Düzeltmeler",
+        "items": [
+          "Mevcut bir yazıyı değiştirince eski yazı artık PDF’in içinden gerçekten siliniyor. Önceden yalnızca üstü beyaz kutuyla örtülüyordu; kopyalayınca, aramada veya başka programlarda eski yazı görünebiliyordu.",
+          "Renkli arka plan üzerindeki yazılar düzenlenince artık beyaz kutu kalmıyor; arka plan olduğu gibi korunuyor.",
+          "Aynı satırdaki diğer yazılar yerinden kaymıyor."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.4",
     "date": "2026-12-16",
     "title": "Yeni eklenen yazıda Türkçe harfler düzgün kaydediliyor",
