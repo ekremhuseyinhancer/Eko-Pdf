@@ -2,7 +2,7 @@ import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFOperator, PDF
   beginText, decodePDFRawStream, degrees, endText, popGraphicsState, pushGraphicsState, rgb,
   setFillingRgbColor, setFontAndSize, setTextMatrix, showText, type PDFFont } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
-import { fontInfos, removeTextRun } from './pdf-content'
+import { fontInfos, removeTextInBox, removeTextRun } from './pdf-content'
 import latinUrl from '@fontsource/noto-sans/files/noto-sans-latin-400-normal.woff?url'
 import latinExtUrl from '@fontsource/noto-sans/files/noto-sans-latin-ext-400-normal.woff?url'
 import boldLatinUrl from '@fontsource/noto-sans/files/noto-sans-latin-700-normal.woff?url'
@@ -135,21 +135,27 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
     return replacementFonts.get(key)!
   }
   // Delete the old glyphs of edited text from the page content itself, before anything is drawn.
-  // The white box is only a fallback for runs that cannot be found (for example inside a form XObject).
+  // First by character codes, then by position (every glyph on the run's baseline between its
+  // edges, also inside form XObjects). The box is only a fallback when both fail.
   const removedOriginals = new Set<Annotation>()
   const removedRuns = new Map<string, number[]>()
   for (const annotation of annotations) {
     if (removed.includes(annotation.page) || annotation.type !== 'text' || annotation.originalText === undefined
-      || !replacementChanged(annotation) || !annotation.originalFontName || !annotation.sourceCodes) continue
+      || !replacementChanged(annotation)) continue
     const page = doc.getPage(annotation.page - 1)
-    const fonts = fontInfos(doc, page, annotation.originalFontName)
     const key = `${annotation.page}:${annotation.originalFontName}:${annotation.originalText}`
     const occurrence = annotation.occurrence ?? 0
-    const earlier = (removedRuns.get(key) || []).filter(value => value < occurrence).length
-    if (removeTextRun(doc, page, fonts, annotation.originalText, annotation.sourceCodes, occurrence - earlier)) {
-      removedRuns.set(key, [...(removedRuns.get(key) || []), occurrence])
-      removedOriginals.add(annotation)
-    }
+    const left = annotation.sourceX ?? annotation.x
+    const done = (!!annotation.originalFontName && !!annotation.sourceCodes && removeTextRun(doc, page,
+      fontInfos(doc, page, annotation.originalFontName), annotation.originalText, annotation.sourceCodes,
+      occurrence - (removedRuns.get(key) || []).filter(value => value < occurrence).length))
+      || removeTextInBox(doc, page, {
+        left, right: left + (annotation.sourceWidth ?? annotation.width),
+        baseline: annotation.baseline ?? annotation.y + annotation.height * .8,
+      })
+    if (!done) continue
+    removedRuns.set(key, [...(removedRuns.get(key) || []), occurrence])
+    removedOriginals.add(annotation)
   }
   for (const annotation of annotations) {
     if (removed.includes(annotation.page)) continue
@@ -262,7 +268,8 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
         if (!originalFonts.has(fontKey)) originalFonts.set(fontKey,
           await (async () => {
             const bytes = embeddedFontBytes(doc, page, annotation.originalFontName!)
-            return bytes ? doc.embedFont(bytes, { subset: true }) : null
+            // Subset fonts copied out of a PDF may lack tables fontkit needs (such as 'name').
+            try { return bytes ? await doc.embedFont(bytes, { subset: true }) : null } catch { return null }
           })())
         preferred = originalFonts.get(fontKey) || null
         const missing = (font: PDFFont | null) => {
