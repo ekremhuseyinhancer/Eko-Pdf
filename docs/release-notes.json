@@ -1,5 +1,22 @@
 [
   {
+    "version": "0.1.8",
+    "date": "2026-12-31",
+    "title": "Katman kopyalama ve yeni yazıda font seçme",
+    "sections": [
+      {
+        "title": "Yeni",
+        "items": [
+          "Katman kopyalama: seçili yazıyı, görseli veya beyaz alanı “Kopyala” düğmesi, sağ tık menüsü ya da Ctrl/Cmd+D ile çoğalt. Ctrl/Cmd+C ve Ctrl/Cmd+V ile başka sayfaya da yapıştırabilirsin.",
+          "Yeni yazıda yazı tipi seçme: Arial, Times New Roman, Courier New, bu PDF'teki fontlar, bilgisayarındaki fontlar (masaüstü uygulaması; tarayıcıda Chrome ve Edge) ve kendi eklediğin TTF/OTF font dosyaları.",
+          "Mevcut bir yazıya tıklayınca fontunu görürsün; “Bu fontla yeni metin ekle” aynı fontla yeni yazı katmanı açar.",
+          "Yeni yazı, yakındaki yazının fontunu ve boyutunu kendiliğinden alır. PDF fontun tamamını içermiyorsa ve bilgisayarda da yoksa en yakın font kullanılır ve bu söylenir.",
+          "Tarayıcı editöründe yeni yazı için kalın, italik ve altı çizili."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.7",
     "date": "2026-12-31",
     "title": "Düzenlenen yazının eskisi her PDF'te siliniyor",

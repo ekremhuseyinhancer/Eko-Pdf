@@ -247,6 +247,12 @@ fn system_font(name: String) -> Option<String> {
     system_fonts::find(&name).map(|bytes| STANDARD.encode(bytes))
 }
 
+/// Names of the installed fonts, for choosing the font of new text.
+#[tauri::command(async)]
+fn system_fonts() -> Vec<String> {
+    system_fonts::list()
+}
+
 #[tauri::command]
 fn read_pdf(path: String) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
@@ -384,7 +390,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init());
     if !STORE_BUILD { builder = builder.plugin(tauri_plugin_updater::Builder::new().build()) }
     builder
-        .invoke_handler(tauri::generate_handler![read_pdf, save_pdf, system_font, check_save_target, default_save_directory, can_self_update])
+        .invoke_handler(tauri::generate_handler![read_pdf, save_pdf, system_font, system_fonts, check_save_target, default_save_directory, can_self_update])
         .run(tauri::generate_context!())
         .expect("EKO PDF could not start");
 }
