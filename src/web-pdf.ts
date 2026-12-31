@@ -9,6 +9,23 @@ import boldLatinUrl from '@fontsource/noto-sans/files/noto-sans-latin-700-normal
 import boldLatinExtUrl from '@fontsource/noto-sans/files/noto-sans-latin-ext-700-normal.woff?url'
 import dejaVuSansUrl from './assets/fonts/DejaVuSans.ttf?url'
 import dejaVuSansBoldUrl from './assets/fonts/DejaVuSans-Bold.ttf?url'
+import liberationSansUrl from './assets/fonts/LiberationSans-Regular.ttf?url'
+import liberationSansBoldUrl from './assets/fonts/LiberationSans-Bold.ttf?url'
+import liberationSerifUrl from './assets/fonts/LiberationSerif-Regular.ttf?url'
+import liberationSerifBoldUrl from './assets/fonts/LiberationSerif-Bold.ttf?url'
+import liberationMonoUrl from './assets/fonts/LiberationMono-Regular.ttf?url'
+import liberationMonoBoldUrl from './assets/fonts/LiberationMono-Bold.ttf?url'
+
+/**
+ * Bundled stand-ins for the standard fonts when Arial / Times New Roman / Courier New are not
+ * installed (the browser editor): Liberation fonts have the same widths and Turkish letters.
+ */
+function liberationFor(standard: string): { key: string; url: string } {
+  const bold = /Bold/.test(standard)
+  if (standard.startsWith('Times')) return bold ? { key: 'liberation-serif-bold', url: liberationSerifBoldUrl } : { key: 'liberation-serif', url: liberationSerifUrl }
+  if (standard.startsWith('Courier')) return bold ? { key: 'liberation-mono-bold', url: liberationMonoBoldUrl } : { key: 'liberation-mono', url: liberationMonoUrl }
+  return bold ? { key: 'liberation-sans-bold', url: liberationSansBoldUrl } : { key: 'liberation-sans', url: liberationSansUrl }
+}
 
 export type Annotation = {
   id: number; page: number; type: 'text' | 'image' | 'cover'; x: number; y: number;
@@ -51,7 +68,7 @@ export async function pdfFontBytes(source: Uint8Array, name: string): Promise<Ui
 
 export function replacementChanged(item: Annotation): boolean {
   return item.originalText !== undefined && (item.text !== item.originalText
-    || item.color !== item.sourceColor || Math.abs((item.size || 0) - (item.sourceSize || 0)) > .001
+    || !!item.fontKey || item.color !== item.sourceColor || Math.abs((item.size || 0) - (item.sourceSize || 0)) > .001
     || Math.abs(item.x - (item.sourceX ?? item.x)) > .00001
     || Math.abs(item.y - (item.sourceY ?? item.y)) > .00001)
 }
@@ -177,13 +194,22 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
     return replacementFonts.get(key)!
   }
   const chosenFonts = new Map<string, Promise<{ font: PDFFont; characters: Set<number>; name: string } | null>>()
-  function chosenFont(key: string) {
-    if (!chosenFonts.has(key)) chosenFonts.set(key, (async () => {
-      let bytes: Uint8Array | ArrayBuffer | null = await options.fontBytes?.(key) ?? null
+  /** `std:Family` means the installed standard font in the given weight (null in the browser: Noto is used). */
+  function chosenFont(key: string, bold = false, italic = false) {
+    const cacheKey = key.startsWith('std:') ? `${key}:${bold}:${italic}` : key
+    if (!chosenFonts.has(cacheKey)) chosenFonts.set(cacheKey, (async () => {
+      let bytes: Uint8Array | ArrayBuffer | null = key.startsWith('std:')
+        ? await options.resolveFont?.(standardFontName(key.slice(4), bold, italic)).catch(() => null) ?? null
+        : await options.fontBytes?.(key) ?? null
       if (!bytes && key.startsWith('pdf:')) {
         const name = key.slice(4)
         bytes = options.resolveFont ? await options.resolveFont(name).catch(() => null) : null
         if (!bytes) for (const page of doc.getPages()) { bytes = embeddedFontBytes(doc, page, name); if (bytes) break }
+      }
+      if (!bytes && key.startsWith('std:')) {
+        const font = await replacementFont(liberationFor(standardFontName(key.slice(4), bold, italic)).key,
+          liberationFor(standardFontName(key.slice(4), bold, italic)).url).catch(() => null)
+        return font ? { font, characters: new Set(font.getCharacterSet()), name: font.name } : null
       }
       if (!bytes) return null
       try {
@@ -191,7 +217,7 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
         return { font, characters: new Set(font.getCharacterSet()), name: font.name }
       } catch { return null }
     })())
-    return chosenFonts.get(key)!
+    return chosenFonts.get(cacheKey)!
   }
   // Delete the old glyphs of edited text from the page content itself, before anything is drawn.
   // First by character codes, then by position (every glyph on the run's baseline between its
@@ -237,6 +263,10 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const custom = annotation.fontKey ? await chosenFont(annotation.fontKey) : null
       const standard = standardFontName(annotation.fontFamily, bold, italic)
       let installed = custom ? null : await installedFont(standard)
+      if (!custom && !installed) {
+        const stand = liberationFor(standard)
+        installed = await replacementFont(stand.key, stand.url).catch(() => null)
+      }
       if (installed) {
         const characters = new Set(installed.getCharacterSet())
         if ([...text].some(char => char !== '\n' && !characters.has(char.codePointAt(0)!))) installed = null
@@ -248,7 +278,7 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const wideCharacters = wide === extended ? extendedCharacters : new Set(wide.getCharacterSet())
       const size = annotation.size || 16
       const color = colorFromHex(annotation.color || '#142236')
-      const skew = italic && !installed && !(custom && /italic|oblique/i.test(custom.name)) ? degrees(12) : undefined
+      const skew = italic && !(installed && /italic|oblique/i.test(installed.name)) && !(custom && /italic|oblique/i.test(custom.name)) ? degrees(12) : undefined
       // A chosen font has one weight: bold is drawn twice, a hair apart, unless the font is bold itself.
       const fakeBold = bold && !!custom && !/bold|black|heavy|semibold|demi/i.test(custom.name)
       const top = (1 - annotation.y) * height
@@ -302,7 +332,7 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const color = annotation.color || '#18243a'
       const [red, green, blue] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255)
       const lines = (annotation.text || '').split('\n')
-      if (annotation.originalText !== undefined && annotation.originalFontName && annotation.sourceCodes) {
+      if (annotation.originalText !== undefined && annotation.originalFontName && annotation.sourceCodes && !annotation.fontKey) {
         const resource = originalFontResource(doc, page, annotation.originalFontName)
         // Spaces are often positioned rather than drawn, so the font may have no code for them.
         const characters = [...(annotation.text || '')].filter(char => char !== '\n' && !(char === ' ' && !Number.isInteger(annotation.sourceCodes![char])))
@@ -334,7 +364,13 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
         }
       }
       let preferred: PDFFont | null = null
-      if (annotation.originalText !== undefined) {
+      // Edited text with a font the user chose: that font, Noto for the characters it lacks.
+      const originalBold = /bold|black|semibold|demi|heavy/i.test(annotation.originalFontName || '')
+      const originalItalic = /italic|oblique/i.test(annotation.originalFontName || '')
+      const picked = annotation.originalText !== undefined && annotation.fontKey
+        ? await chosenFont(annotation.fontKey, originalBold, originalItalic) : null
+      if (picked) preferred = picked.font
+      else if (annotation.originalText !== undefined && !annotation.fontKey) {
         if (!annotation.originalFontName) throw new Error('Bu metnin orijinal fontu belirlenemedi; görünümü değiştirmeden kaydedilemiyor.')
         const fontKey = `${annotation.page}:${annotation.originalFontName}`
         if (!originalFonts.has(fontKey)) originalFonts.set(fontKey,
@@ -365,7 +401,8 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
         : [latin, extended]
       const fallbackLatinCharacters = bold ? new Set(fallbackLatin.getCharacterSet()) : latinCharacters
       const fallbackExtendedCharacters = bold ? new Set(fallbackExtended.getCharacterSet()) : extendedCharacters
-      const runs = lines.map(line => preferred ? [{ text: line, font: preferred }]
+      const runs = lines.map(line => picked ? customRuns(line, picked, fallbackLatin, fallbackExtended, fallbackLatinCharacters, fallbackExtendedCharacters)
+        : preferred ? [{ text: line, font: preferred }]
         : textRuns(line, fallbackLatin, fallbackExtended, fallbackLatinCharacters, fallbackExtendedCharacters))
       const metricsFont = preferred || fallbackLatin
       const fontHeight = metricsFont.heightAtSize(1)

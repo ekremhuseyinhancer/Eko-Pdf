@@ -1,5 +1,28 @@
 [
   {
+    "version": "0.1.9",
+    "date": "2026-12-31",
+    "title": "Alan kopyalama ve mevcut yazının fontunu değiştirme",
+    "sections": [
+      {
+        "title": "Yeni",
+        "items": [
+          "Alan kopyala: sayfada bir alanı fareyle çerçevele, sonra Ctrl/Cmd+V ya da “Yapıştır” ile aynı sayfaya veya başka bir sayfaya görsel olarak ekle. Alan yüksek çözünürlükte kopyalanır.",
+          "Başka bir uygulamada kopyaladığın görseli (ekran görüntüsü gibi) Ctrl/Cmd+V ile sayfaya yapıştırabilirsin.",
+          "Düzenlediğin mevcut yazının fontunu da değiştirebilirsin; “Orijinal” seçeneği eski fonta döndürür.",
+          "Arama, kaydetmeden önce de belgeyi düzenlenmiş hâliyle arar: değiştirdiğin yazının eskisi çıkmaz, yeni yazdıkların bulunur."
+        ]
+      },
+      {
+        "title": "Düzeltmeler",
+        "items": [
+          "İkinci sayfadayken PDF açınca çıkan “Cannot use the same canvas during multiple render() operations” hatası düzeltildi.",
+          "Tarayıcı editöründe Arial, Times New Roman ve Courier New seçilince kaydedilen PDF'te de aynı ölçülerde font kullanılıyor (önizlemeyle aynı)."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.8",
     "date": "2026-12-31",
     "title": "Katman kopyalama ve yeni yazıda font seçme",
