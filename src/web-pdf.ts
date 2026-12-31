@@ -220,8 +220,8 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
     return chosenFonts.get(cacheKey)!
   }
   // Delete the old glyphs of edited text from the page content itself, before anything is drawn.
-  // First by character codes, then by position (every glyph on the run's baseline between its
-  // edges, also inside form XObjects). The box is only a fallback when both fail.
+  // First by position (every glyph on the run's baseline between its edges, also inside form
+  // XObjects), then by character codes. The box is only a fallback when both fail.
   const removedOriginals = new Set<Annotation>()
   const removedRuns = new Map<string, number[]>()
   for (const annotation of annotations) {
@@ -231,15 +231,17 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
     const key = `${annotation.page}:${annotation.originalFontName}:${annotation.originalText}`
     const occurrence = annotation.occurrence ?? 0
     const left = annotation.sourceX ?? annotation.x
-    const done = (!!annotation.originalFontName && !!annotation.sourceCodes && removeTextRun(doc, page,
+    // By position first: it also deletes copies of the run drawn at the same place (Visio
+    // draws box text several times, hidden under the box), which search would still find.
+    const byPosition = removeTextInBox(doc, page, {
+      left, right: left + (annotation.sourceWidth ?? annotation.width),
+      baseline: annotation.baseline ?? annotation.y + annotation.height * .8,
+    })
+    const done = byPosition || (!!annotation.originalFontName && !!annotation.sourceCodes && removeTextRun(doc, page,
       fontInfos(doc, page, annotation.originalFontName), annotation.originalText, annotation.sourceCodes,
       occurrence - (removedRuns.get(key) || []).filter(value => value < occurrence).length))
-      || removeTextInBox(doc, page, {
-        left, right: left + (annotation.sourceWidth ?? annotation.width),
-        baseline: annotation.baseline ?? annotation.y + annotation.height * .8,
-      })
     if (!done) continue
-    removedRuns.set(key, [...(removedRuns.get(key) || []), occurrence])
+    if (!byPosition) removedRuns.set(key, [...(removedRuns.get(key) || []), occurrence])
     removedOriginals.add(annotation)
   }
   for (const annotation of annotations) {
