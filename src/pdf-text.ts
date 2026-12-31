@@ -139,7 +139,7 @@ export async function readTextHits(pdfPage: pdfjs.PDFPageProxy, viewport: pdfjs.
   }
   const fontNames = new Map<string, string>()
   const occurrences = new Map<string, number>()
-  return content.items.filter(item => 'str' in item && item.str.trim()).map(item => {
+  const hits = content.items.filter(item => 'str' in item && item.str.trim()).map(item => {
     if (!('str' in item)) throw new Error('Metin okunamadı')
     if (!fontNames.has(item.fontName)) {
       try {
@@ -170,6 +170,10 @@ export async function readTextHits(pdfPage: pdfjs.PDFPageProxy, viewport: pdfjs.
       color: takeColor(textColors, item.str.trim()), occurrence, inkTop: inkTop / viewport.height, inkBottom: inkBottom / viewport.height, skew,
       inkRight: (transform[4] + Math.max(12, item.width * zoom) + (Math.abs(skew) * 1.05 + .08) * size) / viewport.width }
   })
+  // Some PDFs (Visio) draw the same text several times at the same place, with the box drawn
+  // over the earlier copies. Offer one hit: saving deletes every copy by position.
+  return hits.filter((hit, index) => !hits.slice(0, index).some(other => other.text === hit.text
+    && Math.abs(other.x - hit.x) < .001 && Math.abs(other.baseline - hit.baseline) < .001))
 }
 
 /** Builds a replacement annotation that keeps the run's own font, size, color and position. */
