@@ -156,18 +156,28 @@ async function readFile(event: Event) {
   } catch (e) { error.value = `PDF açılamadı: ${String(e)}` }
   finally { busy.value = false; (event.target as HTMLInputElement).value = '' }
 }
-async function render() {
+// Renders run one at a time on the same canvas: a newer request cancels the running one and waits for it.
+let renderQueue: Promise<void> = Promise.resolve()
+let renderSequence = 0
+function render() {
+  const sequence = ++renderSequence
+  renderJob?.cancel()
+  renderQueue = renderQueue.then(() => sequence === renderSequence ? renderNow(sequence) : undefined)
+  return renderQueue
+}
+async function renderNow(sequence: number) {
   if (!document.value || !canvas.value) return
   try {
-    if (renderJob) { renderJob.cancel(); try { await renderJob.promise } catch { /* previous page cancelled */ } }
     const pdfPage = await document.value.getPage(page.value)
+    if (sequence !== renderSequence) return
     const viewport = pdfPage.getViewport({ scale: zoom.value })
     const ratio = window.devicePixelRatio || 1
     const target = canvas.value
     target.width = Math.ceil(viewport.width * ratio); target.height = Math.ceil(viewport.height * ratio)
     target.style.width = `${viewport.width}px`; target.style.height = `${viewport.height}px`
     renderJob = pdfPage.render({ canvasContext: target.getContext('2d')!, viewport, transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0] })
-    await renderJob.promise
+    try { await renderJob.promise } finally { renderJob = null }
+    if (sequence !== renderSequence) return
     textHits.value = await readTextHits(pdfPage, viewport, zoom.value, page.value, fonts)
     await nextTick(); drawReplacementPreviews()
   } catch (e) { if (!(e instanceof Error && e.name === 'RenderingCancelledException')) error.value = String(e) }

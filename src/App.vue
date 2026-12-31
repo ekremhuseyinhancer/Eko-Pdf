@@ -283,12 +283,21 @@ async function chooseDirectory() {
   } catch (e) { error.value = String(e) }
 }
 let renderTask: pdfjs.RenderTask | null = null
-async function render() {
+// Renders run one at a time on the same canvas: a newer request cancels the running one and waits for it.
+let renderQueue: Promise<void> = Promise.resolve()
+let renderSequence = 0
+function render() {
+  const sequence = ++renderSequence
+  renderTask?.cancel()
+  renderQueue = renderQueue.then(() => sequence === renderSequence ? renderNow(sequence) : undefined)
+  return renderQueue
+}
+async function renderNow(sequence: number) {
   await nextTick()
   if (!pdf.value || !canvas.value) return
   try {
-    if (renderTask) { renderTask.cancel(); try { await renderTask.promise } catch { /* canceled */ } }
     const p = await pdf.value.getPage(page.value)
+    if (sequence !== renderSequence) return
     const viewport = p.getViewport({ scale: zoom.value })
     pageWidth.value = viewport.width
     pageHeight.value = viewport.height
@@ -300,7 +309,8 @@ async function render() {
     c.style.height = `${viewport.height}px`
     const ctx = c.getContext('2d')!
     renderTask = p.render({ canvasContext: ctx, viewport, transform: scale === 1 ? undefined : [scale, 0, 0, scale, 0, 0] })
-    await renderTask.promise
+    try { await renderTask.promise } finally { renderTask = null }
+    if (sequence !== renderSequence) return
     const pageNumber = page.value
     const hits = await readTextHits(p, viewport, zoom.value, pageNumber, fonts)
     textHits.value = hits.map(hit => ({ ...hit, page: pageNumber }))
