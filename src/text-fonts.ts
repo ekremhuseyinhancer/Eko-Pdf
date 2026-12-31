@@ -121,3 +121,16 @@ export function createFontLibrary(options: {
     fontBytes: async (key: string) => bytes.get(key) ?? null,
   }
 }
+
+/** CSS font-family for a chosen font key (`std:Family` or a loaded font), or undefined. */
+export function chosenFamily(library: FontLibrary, key?: string): string | undefined {
+  if (!key) return undefined
+  if (key.startsWith('std:')) {
+    const family = key.slice(4)
+    return family.startsWith('Times') ? '"Times New Roman", "Liberation Serif", Times, serif'
+      : family.startsWith('Courier') ? '"Courier New", "Liberation Mono", Courier, monospace'
+      : 'Arial, "Liberation Sans", Helvetica, sans-serif'
+  }
+  const loaded = library.family(key)
+  return loaded ? `"${loaded}", "Eko PDF Noto Latin", "Eko PDF Noto Ext", sans-serif` : undefined
+}

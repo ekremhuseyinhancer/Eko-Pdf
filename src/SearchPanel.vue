@@ -2,9 +2,9 @@
 import { nextTick, onMounted, ref, watch } from 'vue'
 import type * as pdfjs from 'pdfjs-dist'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-vue-next'
-import { searchDocument, type SearchResult } from './pdf-search'
+import { searchDocument, type SearchLayer, type SearchResult } from './pdf-search'
 
-const props = defineProps<{ pdf: pdfjs.PDFDocumentProxy; pages: number[] }>()
+const props = defineProps<{ pdf: pdfjs.PDFDocumentProxy; pages: number[]; layers?: SearchLayer[] }>()
 const emit = defineEmits<{ results: [SearchResult[]]; active: [SearchResult | null]; close: [] }>()
 
 const input = ref<HTMLInputElement>()
@@ -19,7 +19,7 @@ async function search() {
   if (!query.value.trim()) { results.value = []; active.value = -1; publish(); return }
   busy.value = true
   try {
-    const found = await searchDocument(props.pdf, query.value, props.pages)
+    const found = await searchDocument(props.pdf, query.value, props.pages, props.layers)
     if (ticket !== run) return
     results.value = found
     active.value = found.length ? 0 : -1
@@ -43,7 +43,7 @@ function onKey(event: KeyboardEvent) {
 }
 let timer: ReturnType<typeof setTimeout> | undefined
 watch(query, () => { clearTimeout(timer); timer = setTimeout(search, 180) })
-watch(() => [props.pdf, props.pages.join(',')], search)
+watch(() => [props.pdf, props.pages.join(','), JSON.stringify(props.layers || [])], search)
 onMounted(() => input.value?.focus())
 defineExpose({ focus: () => { input.value?.focus(); input.value?.select() } })
 </script>

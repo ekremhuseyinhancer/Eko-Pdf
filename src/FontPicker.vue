@@ -11,6 +11,8 @@ const props = defineProps<{
   source: Uint8Array | null
   fontKey?: string
   fontFamily?: string
+  /** For edited PDF text: its own font, offered as the first choice ("Orijinal"). */
+  original?: string
 }>()
 const emit = defineEmits<{ change: [value: FontSelection] }>()
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -22,12 +24,13 @@ const standardValue = computed(() => {
   return family.includes('times') || (family.includes('serif') && !family.includes('sans')) ? 'std:Times New Roman'
     : family.includes('courier') || family.includes('mono') ? 'std:Courier New' : 'std:Arial'
 })
-const value = computed(() => props.fontKey || standardValue.value)
+const value = computed(() => props.fontKey || (props.original !== undefined ? '' : standardValue.value))
 const pdfChoices = computed(() => [...new Set(props.pdfFonts)].map(name => ({ key: `pdf:${name}`, label: fontLabel(name) }))
   .sort((a, b) => a.label.localeCompare(b.label)))
 const uploads = computed(() => props.library.loaded.value.filter(choice => choice.group === 'upload'))
 const systemChoices = computed(() => props.library.systemNames.value.map(name => ({ key: `system:${name}`, label: name })))
-const currentLabel = computed(() => props.fontKey ? props.library.label(props.fontKey) || fontLabel(props.fontKey.replace(/^\w+:/, '')) : value.value.slice(4))
+const currentLabel = computed(() => props.fontKey ? props.library.label(props.fontKey) || fontLabel(props.fontKey.replace(/^\w+:/, ''))
+  : props.original !== undefined ? fontLabel(props.original) : value.value.slice(4))
 
 async function choose(event: Event) {
   const select = event.target as HTMLSelectElement
@@ -35,6 +38,7 @@ async function choose(event: Event) {
   if (key === '__file') { select.value = value.value; fileInput.value?.click(); return }
   if (key === '__system') { select.value = value.value; await props.library.loadSystemNames(); status.value = props.library.systemNames.value.length ? 'Bilgisayardaki fontlar listeye eklendi.' : 'Bilgisayardaki fontlar okunamadı.'; return }
   status.value = ''
+  if (key === '') { emit('change', { fontKey: undefined, label: 'Orijinal font', exact: true }); return }
   if (key.startsWith('std:')) { emit('change', { fontKey: undefined, fontFamily: key.slice(4), label: key.slice(4), exact: true }); return }
   loading.value = true
   if (key.startsWith('pdf:')) {
@@ -67,6 +71,7 @@ async function addFile(event: Event) {
   <div class="eko-font-picker">
     <span class="eko-font-title">Yazı tipi</span>
     <select :value="value" :disabled="loading" :title="currentLabel" @change="choose">
+      <option v-if="original !== undefined" value="">Orijinal: {{ fontLabel(original) || 'bilinmiyor' }}</option>
       <optgroup label="Standart">
         <option v-for="font in STANDARD_FONTS" :key="font.family" :value="`std:${font.family}`">{{ font.label }}</option>
       </optgroup>
@@ -79,7 +84,7 @@ async function addFile(event: Event) {
       <optgroup v-if="systemChoices.length" label="Bilgisayardaki fontlar">
         <option v-for="font in systemChoices" :key="font.key" :value="font.key">{{ font.label }}</option>
       </optgroup>
-      <option v-if="fontKey && !pdfChoices.some(font => font.key === fontKey) && !uploads.some(font => font.key === fontKey) && !systemChoices.some(font => font.key === fontKey)" :value="fontKey">{{ currentLabel }}</option>
+      <option v-if="fontKey && !fontKey.startsWith('std:') && !pdfChoices.some(font => font.key === fontKey) && !uploads.some(font => font.key === fontKey) && !systemChoices.some(font => font.key === fontKey)" :value="fontKey">{{ currentLabel }}</option>
       <optgroup label="Diğer">
         <option v-if="library.hasSystemFonts && !systemChoices.length" value="__system">Bilgisayardaki fontları göster…</option>
         <option value="__file">Font dosyası ekle (TTF, OTF)…</option>

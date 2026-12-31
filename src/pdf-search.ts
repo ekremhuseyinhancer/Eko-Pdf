@@ -83,8 +83,20 @@ function rectsFor(index: PageIndex, start: number, end: number): SearchRect[] {
   return rects
 }
 
-/** Finds every match of `query` in the document, in page order. */
-export async function searchDocument(pdf: pdfjs.PDFDocumentProxy, query: string, pages?: number[]): Promise<SearchResult[]> {
+/**
+ * Text the editor has added or changed but not saved yet. `rect` is where the new text is;
+ * `hides` is the box of PDF text it replaces, which search then skips.
+ */
+export type SearchLayer = { page: number; text: string; rect: SearchRect; hides?: SearchRect }
+
+const inside = (rect: SearchRect, box: SearchRect) => {
+  const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
+  return x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height
+}
+
+/** Finds every match of `query` in the document as it is being edited, in page order. */
+export async function searchDocument(pdf: pdfjs.PDFDocumentProxy, query: string, pages?: number[],
+  layers: SearchLayer[] = []): Promise<SearchResult[]> {
   const needle = foldText(query.trim().replace(/\s+/g, ' '))
   if (!needle) return []
   const results: SearchResult[] = []
@@ -97,11 +109,26 @@ export async function searchDocument(pdf: pdfjs.PDFDocumentProxy, query: string,
       const at = haystack.indexOf(needle, from)
       if (at < 0) break
       const end = at + needle.length
-      results.push({ page: index.page, rects: rectsFor(index, at, end),
+      const rects = rectsFor(index, at, end)
+      from = end
+      // Old text that an edit replaces is deleted on save, so it is not a match any more.
+      const hidden = layers.filter(layer => layer.page === index.page && layer.hides).map(layer => layer.hides!)
+      if (rects.length && rects.every(rect => hidden.some(box => inside(rect, box)))) continue
+      results.push({ page: index.page, rects,
         before: index.text.slice(Math.max(0, at - 30), at).replace(/\s+/g, ' ').trimStart(),
         match: index.text.slice(at, end).replace(/\s+/g, ' '),
         after: index.text.slice(end, end + 40).replace(/\s+/g, ' ').trimEnd() })
-      from = end
+    }
+    for (const layer of layers) {
+      if (layer.page !== index.page) continue
+      const folded = foldText(layer.text).replace(/\s/g, ' ')
+      for (let at = folded.indexOf(needle); at >= 0; at = folded.indexOf(needle, at + needle.length)) {
+        const end = at + needle.length
+        results.push({ page: index.page, rects: [layer.rect],
+          before: layer.text.slice(Math.max(0, at - 30), at).replace(/\s+/g, ' ').trimStart(),
+          match: layer.text.slice(at, end).replace(/\s+/g, ' '),
+          after: layer.text.slice(end, end + 40).replace(/\s+/g, ' ').trimEnd() })
+      }
     }
   }
   return results
