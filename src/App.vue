@@ -16,7 +16,8 @@ import { chosenFamily, createFontLibrary, type FontSelection } from './text-font
 import type { SearchLayer, SearchResult } from './pdf-search'
 import { boldFontName, clearFontCache, createFontCache, drawReplacementPreview, fallbackFontFamily, italicFontName,
   previewFont, previewText, readTextHits, replacementFor, sampleBackground, sampleTextColor, type SourceTextHit } from './pdf-text'
-import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye, Pipette, Download, Search, Copy, Crop, ClipboardPaste } from 'lucide-vue-next'
+import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye, Pipette, Download, Search, Copy, Crop, ClipboardPaste, EyeOff, ArrowUp, ArrowDown } from 'lucide-vue-next'
+import { dropSide, moveLayer, stepLayer } from './layer-order'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 type Tool = 'select' | 'editText' | 'text' | 'image' | 'signature' | 'stamp' | 'cover' | 'area'
@@ -24,10 +25,10 @@ type Tool = 'select' | 'editText' | 'text' | 'image' | 'signature' | 'stamp' | '
 // character codes, color and baseline so saving keeps the original look.
 type ReplaceEdit = Annotation & { kind: 'replaceText'; original: string; occurrence: number; text: string; size: number; color: string }
 type Edit =
-  | { kind: 'text'; page: number; x: number; y: number; text: string; size: number; color: string; bold: boolean; italic: boolean; underline: boolean; link: string; width: number; height: number; id: number; fontFamily?: string; fontKey?: string; sourceText?: string; sourceOccurrence?: number }
+  | { kind: 'text'; page: number; x: number; y: number; text: string; size: number; color: string; bold: boolean; italic: boolean; underline: boolean; link: string; width: number; height: number; id: number; fontFamily?: string; fontKey?: string; sourceText?: string; sourceOccurrence?: number; hidden?: boolean }
   | ReplaceEdit
-  | { kind: 'image'; page: number; x: number; y: number; width: number; height: number; data: string; id: number }
-  | { kind: 'cover'; page: number; x: number; y: number; width: number; height: number; id: number }
+  | { kind: 'image'; page: number; x: number; y: number; width: number; height: number; data: string; id: number; hidden?: boolean }
+  | { kind: 'cover'; page: number; x: number; y: number; width: number; height: number; id: number; hidden?: boolean }
 
 const source = ref('')
 const path = ref('')
@@ -178,10 +179,38 @@ function pasteEdit() {
   if (source.kind === 'replaceText' && source.originalFontName) applyPdfFont(copy.id, source.originalFontName, true)
   clipboard.value = JSON.parse(JSON.stringify(copy)) as Edit
 }
+// Layer list as in Eko Studio: drag a row, or step the selected layer up and down.
+const layerDrag = ref<number | null>(null)
+const layerDrop = ref<{ id: number; where: 'above' | 'below' } | null>(null)
+function layerDragStart(layer: Edit, event: DragEvent) {
+  layerDrag.value = layer.id
+  event.dataTransfer?.setData('text/plain', String(layer.id))
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+}
+function layerDragOver(layer: Edit, event: DragEvent) {
+  if (layerDrag.value === null || layerDrag.value === layer.id) return
+  event.preventDefault()
+  layerDrop.value = { id: layer.id, where: dropSide(event) }
+}
+function layerDropOn(layer: Edit) {
+  const id = layerDrag.value, hint = layerDrop.value
+  layerDrag.value = null; layerDrop.value = null
+  if (id === null || !hint || hint.id !== layer.id) return
+  const next = moveLayer(edits.value, id, layer.id, hint.where)
+  if (next === edits.value) return
+  checkpoint(); edits.value = next; selected.value = id
+}
+function stepSelected(up: boolean) {
+  if (selected.value === null) return
+  const next = stepLayer(edits.value, selected.value, up)
+  if (next) { checkpoint(); edits.value = next }
+}
+function canStep(up: boolean) { return selected.value !== null && !!stepLayer(edits.value, selected.value, up) }
+function toggleHidden(layer: Edit) { checkpoint(); layer.hidden = !layer.hidden }
 function removeEdit(id: number) { checkpoint(); edits.value = edits.value.filter(e => e.id !== id); selected.value = null; contextMenu.value = null }
 // Search sees the document as edited: new text is found, replaced old text is not.
 const searchLayers = computed<SearchLayer[]>(() => edits.value.flatMap(e => {
-  if (!('text' in e) || typeof e.text !== 'string') return []
+  if (e.hidden || !('text' in e) || typeof e.text !== 'string') return []
   const rect = { x: e.x, y: e.y, width: e.width, height: e.height }
   if (isReplacement(e)) return replacementChanged(e as Annotation) ? [{ page: e.page, text: e.text, rect,
     hides: { x: (e as Annotation).sourceX ?? e.x, y: (e as Annotation).sourceY ?? e.y, width: (e as Annotation).sourceWidth ?? e.width, height: (e as Annotation).sourceHeight ?? e.height } }] : []
@@ -616,6 +645,7 @@ async function confirmSave() {
     // the desktop backend then writes the file, deletes pages and compresses.
     const layers: Annotation[] = []
     for (const e of edits.value) {
+      if (e.hidden) continue
       if (isReplacement(e)) { if (replacementChanged(e)) layers.push(e); continue }
       const box = { id: e.id, page: e.page, x: e.x, y: e.y, width: e.width, height: e.height }
       if (e.kind === 'text') layers.push({ ...box, type: 'text', text: e.text, size: e.size, color: e.color, fontFamily: e.fontFamily, fontKey: e.fontKey,
@@ -703,10 +733,10 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'area
         <div ref="scrollHost" class="min-h-0 flex-1 overflow-auto p-8"><div v-if="pdf" ref="pageHost" class="relative mx-auto bg-white shadow-[0_12px_50px_rgba(19,39,72,.16)]" :class="{ 'cursor-crosshair': pickingColor || tool === 'area' }" :style="{ width: pageWidth + 'px', height: pageHeight + 'px' }" @click.capture="pickColor" @click="onPageClick" @pointerdown="startArea" @pointermove="moveArea" @pointerup="endArea"><canvas ref="canvas" class="block" />
           <div v-if="areaBox" class="pointer-events-none absolute z-40 border-2 border-dashed border-blue-600 bg-blue-500/10" :style="{ left: areaBox.x * 100 + '%', top: areaBox.y * 100 + '%', width: areaBox.width * 100 + '%', height: areaBox.height * 100 + '%' }" />
           <template v-for="(result, index) in pageSearchResults" :key="`search-${index}`"><span v-for="(rect, part) in result.rects" :key="part" class="search-hit pointer-events-none absolute z-20 rounded-sm" :class="result === activeResult ? 'current bg-orange-400/45 ring-2 ring-orange-500' : 'bg-yellow-300/45'" :style="{ left: rect.x * 100 + '%', top: rect.y * 100 + '%', width: rect.width * 100 + '%', height: rect.height * 100 + '%' }" /></template>
-          <span v-for="e in currentEdits.filter(item => isReplacement(item) && replacementChanged(item))" :key="`mask-${e.id}`" class="pointer-events-none absolute bg-white" :style="maskStyle(e as ReplaceEdit)" />
+          <span v-for="e in currentEdits.filter(item => !item.hidden && isReplacement(item) && replacementChanged(item))" :key="`mask-${e.id}`" class="pointer-events-none absolute bg-white" :style="maskStyle(e as ReplaceEdit)" />
           <div v-if="guides.x !== undefined" class="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-fuchsia-500" :style="{ left: guides.x * 100 + '%' }" /><div v-if="guides.y !== undefined" class="pointer-events-none absolute left-0 right-0 z-30 h-px bg-fuchsia-500" :style="{ top: guides.y * 100 + '%' }" />
           <button v-for="hit in textHits.filter(h => h.page === page)" :key="`${hit.page}-${hit.occurrence}-${hit.text}`" class="absolute border border-transparent p-0 text-left hover:rounded hover:border-blue-500 hover:bg-blue-100/20" :class="tool === 'select' || tool === 'editText' ? 'cursor-text' : 'pointer-events-none'" :style="{ left: hit.x * 100 + '%', top: hit.y * 100 + '%', width: hit.width * 100 + '%', height: hit.height * 100 + '%' }" :title="`Düzenle: ${hit.text}`" @click="selectExisting(hit, $event)" />
-          <div v-for="e in currentEdits" :key="e.id" class="pdf-edit absolute touch-none select-none overflow-visible" :class="e.kind === 'replaceText' ? (selected === e.id ? 'outline outline-2 outline-blue-500' : 'hover:outline hover:outline-1 hover:outline-blue-300') : ['border', selected === e.id ? 'border-blue-500' : 'border-transparent hover:border-blue-300']" :style="{ left: e.x * 100 + '%', top: e.y * 100 + '%', width: e.width * 100 + '%', height: e.height * 100 + '%', cursor: pickingColor ? 'crosshair' : 'move' }" @pointerdown="startDrag($event, e)" @pointermove="moveDrag" @pointerup="endDrag" @click.stop="selected = e.id" @contextmenu.prevent.stop="selected = e.id; contextMenu = { x: $event.clientX, y: $event.clientY, id: e.id }">
+          <div v-for="e in currentEdits" v-show="!e.hidden" :key="e.id" class="pdf-edit absolute touch-none select-none overflow-visible" :class="e.kind === 'replaceText' ? (selected === e.id ? 'outline outline-2 outline-blue-500' : 'hover:outline hover:outline-1 hover:outline-blue-300') : ['border', selected === e.id ? 'border-blue-500' : 'border-transparent hover:border-blue-300']" :style="{ left: e.x * 100 + '%', top: e.y * 100 + '%', width: e.width * 100 + '%', height: e.height * 100 + '%', cursor: pickingColor ? 'crosshair' : 'move' }" @pointerdown="startDrag($event, e)" @pointermove="moveDrag" @pointerup="endDrag" @click.stop="selected = e.id" @contextmenu.prevent.stop="selected = e.id; contextMenu = { x: $event.clientX, y: $event.clientY, id: e.id }">
             <template v-if="e.kind === 'replaceText'"><template v-if="replacementChanged(e)"><canvas v-if="!e.fontKey && previewFont(e, fonts)" class="replacement-canvas pointer-events-none absolute left-0 top-0 block" :data-id="e.id" /><span v-else class="pointer-events-none absolute left-0 top-0 block h-full w-full overflow-visible whitespace-pre leading-[1.1]" :style="replacementStyle(e)">{{ e.fontKey ? e.text : previewText(e, fonts) }}</span></template></template>
             <span v-else-if="e.kind === 'text'" class="block whitespace-pre" :style="{ fontSize: e.size * zoom + 'px', fontFamily: newTextFamily(e.fontFamily, e.fontKey), color: e.color, lineHeight: 1.25, fontWeight: e.bold ? 'bold' : 'normal', fontStyle: e.italic ? 'italic' : 'normal', textDecoration: e.underline ? 'underline' : 'none' }">{{ e.text }}</span>
             <img v-else-if="e.kind === 'image'" :src="'data:image/png;base64,' + e.data" class="h-full w-full object-fill" draggable="false" />
@@ -718,7 +748,7 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'area
       <div v-if="contextMenu" class="fixed z-50 rounded-lg border border-slate-200 bg-white p-1 shadow-xl" :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }" @click.stop><button class="flex w-full items-center gap-2 rounded px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" @click="duplicateEdit(contextMenu.id)"><Copy :size="15" /> {{ current?.kind === 'replaceText' ? 'Yeni metin olarak kopyala' : 'Kopyala' }} <span class="ml-auto pl-4 text-xs text-slate-400">⌘D</span></button><button class="flex w-full items-center gap-2 rounded px-3 py-2 text-sm text-red-600 hover:bg-red-50" @click="removeEdit(contextMenu.id)"><Trash2 :size="15" /> {{ current?.kind === 'replaceText' ? 'Değişikliği geri al' : 'Katmanı sil' }}</button></div>
       <aside class="w-[260px] shrink-0 overflow-y-auto border-l border-slate-200 bg-white p-5">
         <div class="mb-5 text-xs font-bold uppercase tracking-widest text-slate-400">Özellikler</div>
-        <section v-if="pdf && showLayers" class="mb-5 border-b border-slate-200 pb-5"><h3 class="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-slate-400"><Layers :size="16" /> Katmanlar · Sayfa {{ page }}</h3><p v-if="!currentEdits.length" class="text-xs leading-5 text-slate-400">Bu oturumda düzenlenebilir katman yok. Kaydedilen öğeler PDF'ye işlendi.</p><div v-for="(layer, index) in [...currentEdits].reverse()" :key="layer.id" class="mb-1 flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs" :class="selected === layer.id ? 'border-blue-400 bg-blue-50' : 'border-slate-200'"><button class="min-w-0 flex-1 truncate text-left" @click="selected = layer.id">{{ layer.kind === 'replaceText' ? 'Düzenlenen yazı' : layer.kind === 'text' ? 'Metin' : layer.kind === 'image' ? 'Görsel / imza' : 'Beyaz alan' }} {{ currentEdits.length - index }}<span v-if="'text' in layer" class="block truncate font-normal text-slate-500">{{ layer.text }}</span></button><button class="text-slate-500 hover:text-blue-600" title="Kopyala (Ctrl/Cmd+D)" @click="duplicateEdit(layer.id)"><Copy :size="14" /></button><button class="text-red-500" title="Katmanı sil" @click="removeEdit(layer.id)"><Trash2 :size="14" /></button></div></section>
+        <section v-if="pdf && showLayers" class="mb-5 border-b border-slate-200 pb-5"><h3 class="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-slate-400"><Layers :size="16" /> Katmanlar · Sayfa {{ page }}</h3><p v-if="!currentEdits.length" class="text-xs leading-5 text-slate-400">Bu oturumda düzenlenebilir katman yok. Kaydedilen öğeler PDF'ye işlendi.</p><div v-for="(layer, index) in [...currentEdits].reverse()" :key="layer.id" class="mb-1 flex cursor-grab items-center gap-1 rounded-lg border px-2 py-1.5 text-xs" :class="[selected === layer.id ? 'border-blue-400 bg-blue-50' : 'border-slate-200', layerDrop?.id === layer.id ? (layerDrop.where === 'above' ? 'shadow-[inset_0_2px_0_#3b82f6]' : 'shadow-[inset_0_-2px_0_#3b82f6]') : '']" draggable="true" title="Sürükleyerek sırasını değiştir" @dragstart="layerDragStart(layer, $event)" @dragover="layerDragOver(layer, $event)" @dragleave="layerDrop = null" @drop.prevent="layerDropOn(layer)" @dragend="layerDrag = null; layerDrop = null"><button class="text-slate-400 hover:text-blue-600" :title="layer.hidden ? 'Göster' : 'Gizle (kaydedilmez)'" @click="toggleHidden(layer)"><EyeOff v-if="layer.hidden" :size="14" /><Eye v-else :size="14" /></button><button class="min-w-0 flex-1 truncate text-left" :class="{ 'opacity-40': layer.hidden }" @click="selected = layer.id">{{ layer.kind === 'replaceText' ? 'Düzenlenen yazı' : layer.kind === 'text' ? 'Metin' : layer.kind === 'image' ? 'Görsel / imza' : 'Beyaz alan' }} {{ currentEdits.length - index }}<span v-if="'text' in layer" class="block truncate font-normal text-slate-500">{{ layer.text }}</span></button><button class="text-slate-500 hover:text-blue-600" title="Kopyala (Ctrl/Cmd+D)" @click="duplicateEdit(layer.id)"><Copy :size="14" /></button><button class="text-red-500" title="Katmanı sil" @click="removeEdit(layer.id)"><Trash2 :size="14" /></button></div><div v-if="currentEdits.length" class="mb-1 rounded-lg border border-dashed border-slate-200 px-2 py-1.5 text-xs text-slate-400">PDF sayfası</div><div v-if="currentEdits.length > 1" class="mt-2 flex gap-2"><button class="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 py-1.5 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-40" title="Bir üste taşı" :disabled="!canStep(true)" @click="stepSelected(true)"><ArrowUp :size="14" /> Yukarı</button><button class="flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 py-1.5 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-40" title="Bir alta taşı" :disabled="!canStep(false)" @click="stepSelected(false)"><ArrowDown :size="14" /> Aşağı</button></div></section>
         <template v-if="current">
           <div class="space-y-4 text-sm">
             <p class="font-semibold">{{ current.kind === 'replaceText' ? 'Mevcut metni düzenle' : current.kind === 'text' ? 'Yeni metin' : current.kind === 'image' ? 'Görsel' : 'Beyaz alan' }}</p>
