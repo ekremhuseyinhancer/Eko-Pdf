@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.1.7",
+    "date": "2026-12-31",
+    "title": "Düzenlenen yazının eskisi her PDF'te siliniyor",
+    "sections": [
+      {
+        "title": "Düzeltmeler",
+        "items": [
+          "Bazı PDF'lerde (yazıları gömülü bir çizim nesnesinin içinde olanlar, örneğin teşkilat şemaları) düzenlenen yazının eskisi silinmiyor, sadece üstü kapatılıyordu; aramada ve kopyalamada hâlâ çıkıyordu. Artık eski yazı konumundan bulunup PDF'ten tamamen siliniyor.",
+          "Fontunda bazı tabloları eksik olan PDF'lerde yeni harf eklenince kaydetme hatası (“records”) düzeltildi."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.6",
     "date": "2026-12-31",
     "title": "Belgede arama ve düzgün kelime boşlukları",
