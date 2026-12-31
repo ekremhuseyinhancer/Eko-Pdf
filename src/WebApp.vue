@@ -5,11 +5,13 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import logo from './assets/eko-pdf-logo.png'
 import { exportPdf, replacementChanged, type Annotation } from './web-pdf'
 import SearchPanel from './SearchPanel.vue'
+import FontPicker from './FontPicker.vue'
+import { createFontLibrary, fontLabel, type FontSelection } from './text-fonts'
 import type { SearchResult } from './pdf-search'
 import { boldFontName, clearFontCache, createFontCache, drawReplacementPreview, fallbackFontFamily, italicFontName,
   previewFont as cachedPreviewFont, previewText as cachedPreviewText, readTextHits, replacementFor, sampleBackground, sampleTextColor,
   type SourceTextHit } from './pdf-text'
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, Pipette, FilePlus2, FolderOpen, ImagePlus, Layers, MousePointer2, Redo2, Search, Trash2, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-vue-next'
+import { ArrowLeft, ChevronLeft, ChevronRight, Download, Pipette, FilePlus2, FolderOpen, ImagePlus, Layers, MousePointer2, Redo2, Search, Trash2, Type, Undo2, ZoomIn, ZoomOut, Copy, Bold, Italic, Underline } from 'lucide-vue-next'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 type TextHit = SourceTextHit
@@ -41,6 +43,78 @@ let nextId = 1
 let renderJob: pdfjs.RenderTask | null = null
 let drag: { id: number; x: number; y: number; width: number; height: number; size: number; startX: number; startY: number; resize: boolean } | null = null
 const fonts = createFontCache()
+// Installed fonts: only browsers with the Local Font Access API (Chrome, Edge) can list and read them.
+type LocalFont = { fullName: string; postscriptName: string; blob(): Promise<Blob> }
+const localFontApi = (window as unknown as { queryLocalFonts?: () => Promise<LocalFont[]> }).queryLocalFonts
+let localFonts: LocalFont[] | null = null
+async function queryLocalFonts() { if (!localFonts && localFontApi) localFonts = await localFontApi.call(window); return localFonts || [] }
+const fontLibrary = createFontLibrary(localFontApi ? {
+  systemFontNames: async () => [...new Set((await queryLocalFonts()).map(font => font.fullName))].sort((a, b) => a.localeCompare(b)),
+  systemFont: async name => {
+    const wanted = name.replace(/^[A-Z]{6}\+/, '').replace(/[^a-z0-9]/gi, '').toLowerCase()
+    const font = (await queryLocalFonts()).find(item => [item.fullName, item.postscriptName].some(value => value.replace(/[^a-z0-9]/gi, '').toLowerCase() === wanted))
+    return font ? new Uint8Array(await (await font.blob()).arrayBuffer()) : null
+  },
+} : {})
+const pdfFontNames = computed(() => [...new Set(textHits.value.map(hit => hit.originalFontName).filter((value): value is string => !!value))])
+function newTextFamily(item: Annotation) {
+  const chosen = fontLibrary.family(item.fontKey)
+  const standard = (item.fontFamily || '').toLowerCase()
+  const fallback = standard.includes('times') ? '"Times New Roman", Times, serif' : standard.includes('courier') ? '"Courier New", monospace' : '"Eko PDF Noto Latin", "Eko PDF Noto Ext", sans-serif'
+  return chosen ? `"${chosen}", "Eko PDF Noto Latin", "Eko PDF Noto Ext", sans-serif` : fallback
+}
+function applyFont(item: Annotation, value: FontSelection) {
+  item.fontKey = value.fontKey
+  if (value.fontFamily) item.fontFamily = value.fontFamily
+  if (value.bold !== undefined || value.italic !== undefined)
+    item.style = { ...(item.style || {}), ...(value.bold !== undefined ? { bold: value.bold } : {}), ...(value.italic !== undefined ? { italic: value.italic } : {}) }
+}
+function changeFont(item: Annotation, value: FontSelection) {
+  remember()
+  applyFont(item, value)
+  if (value.exact) message.value = `Yazı tipi: ${value.label}`
+}
+/** Gives a new text layer the PDF's own font, or the closest one when the PDF only has part of it. */
+async function applyPdfFont(id: number, name: string, copied = false) {
+  const selection = await fontLibrary.pdfFont(name, original.value)
+  const item = annotations.value.find(entry => entry.id === id)
+  if (!item) return
+  applyFont(item, selection)
+  message.value = selection.exact ? `${copied ? 'Aynı font' : 'Yakındaki yazının fontu'} (${selection.label}) uygulandı.`
+    : `${fontLabel(name)} bu PDF'te eksik gömülü; en yakın font kullanıldı: ${selection.label}.`
+}
+function toggleStyle(item: Annotation, key: 'bold' | 'italic' | 'underline') {
+  remember()
+  item.style = { ...(item.style || {}), [key]: !item.style?.[key] }
+}
+let clipboard: Annotation | null = null
+/** A copy of the layer, a little lower right. An edited PDF text becomes a new text layer in its font. */
+function copyOf(item: Annotation, target: number, offset: number): Annotation {
+  const id = nextId++
+  const x = Math.min(1 - item.width, item.x + offset), y = Math.min(1 - item.height, item.y + offset)
+  if (item.originalText !== undefined) return { id, page: target, type: 'text', x, y, width: Math.max(item.width, .1), height: Math.max(item.height, .02),
+    text: item.text, size: item.size, color: item.color, style: {} }
+  return { ...item, id, page: target, x, y, style: item.style ? { ...item.style } : undefined, data: item.data ? markRaw(item.data.slice()) : undefined }
+}
+function addCopy(copy: Annotation) {
+  remember()
+  annotations.value.push(copy)
+  selected.value = copy.id
+}
+function duplicate(item: Annotation) {
+  const copy = copyOf(item, item.page, .02)
+  addCopy(copy)
+  message.value = 'Katman kopyalandı.'
+  if (item.originalText !== undefined && item.originalFontName) applyPdfFont(copy.id, item.originalFontName, true)
+}
+function paste() {
+  if (!clipboard) return
+  const copy = copyOf(clipboard, page.value, clipboard.page === page.value ? .02 : 0)
+  addCopy(copy)
+  message.value = 'Katman yapıştırıldı.'
+  if (clipboard.originalText !== undefined && clipboard.originalFontName) applyPdfFont(copy.id, clipboard.originalFontName, true)
+  clipboard = copy
+}
 
 function remember() {
   history.value.push({ annotations: copyAnnotations(), removed: [...removed.value] })
@@ -76,7 +150,7 @@ async function readFile(event: Event) {
     await document.value?.destroy()
     document.value = pdf; original.value = bytes; name.value = file.name
     page.value = 1; annotations.value = []; removed.value = []; history.value = []; future.value = []
-    selected.value = null; nextId = 1; clearFontCache(fonts); pickingColor.value = false
+    selected.value = null; nextId = 1; clearFontCache(fonts); fontLibrary.resetPdf(); pickingColor.value = false
     message.value = `${file.name} açıldı. Düzenlemek için aracı seçip sayfaya tıkla.`
     await nextTick(); await render()
   } catch (e) { error.value = `PDF açılamadı: ${String(e)}` }
@@ -180,9 +254,26 @@ function place(event: MouseEvent) {
   const data: Annotation = tool.value === 'image' && pendingImage.value
     ? { id, page: page.value, type: 'image', x, y, width: .24, height: .17, data: markRaw(pendingImage.value) }
     : tool.value === 'cover' ? { id, page: page.value, type: 'cover', x, y, width: .24, height: .06, color: '#ffffff' }
-    : { id, page: page.value, type: 'text', x, y, width: .3, height: .055, text: 'Yeni metin', size: 16, color: '#18243a' }
+    : newText(id, x, y)
   annotations.value.push(data)
+  if (data.type === 'text' && data.fontKey?.startsWith('pdf:')) {
+    const name = data.fontKey.slice(4)
+    data.fontKey = undefined
+    applyPdfFont(id, name)
+  }
   selected.value = id; tool.value = 'select'; pendingImage.value = null
+}
+/** New text takes the size and font of the nearest text on the page. */
+function newText(id: number, x: number, y: number): Annotation {
+  const bounds = canvas.value?.getBoundingClientRect()
+  const nearest = textHits.value.map(hit => {
+    const dx = (x - Math.max(hit.x, Math.min(x, hit.x + hit.width))) * (bounds?.width || 595)
+    const dy = (y - Math.max(hit.y, Math.min(y, hit.y + hit.height))) * (bounds?.height || 842)
+    return { hit, distance: Math.hypot(dx, dy) }
+  }).sort((a, b) => a.distance - b.distance)[0]
+  const reference = nearest && nearest.distance < 110 ? nearest.hit : undefined
+  return { id, page: page.value, type: 'text', x, y, width: .3, height: .055, text: 'Yeni metin', size: reference ? Math.round(reference.size * 10) / 10 : 16,
+    color: '#18243a', style: {}, fontKey: reference?.originalFontName ? `pdf:${reference.originalFontName}` : undefined }
 }
 async function readImage(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
@@ -226,7 +317,7 @@ async function save() {
   if (!original.value) return
   try {
     busy.value = true; error.value = ''; message.value = 'PDF hazırlanıyor…'
-    const output = await exportPdf(original.value, annotations.value, removed.value, compact.value)
+    const output = await exportPdf(original.value, annotations.value, removed.value, compact.value, { fontBytes: fontLibrary.fontBytes })
     const filename = `${name.value.replace(/\.pdf$/i, '')}-duzenlenmis.pdf`
     const blob = new Blob([new Uint8Array(output)], { type: 'application/pdf' })
     const url = URL.createObjectURL(blob)
@@ -254,7 +345,10 @@ function onKeys(event: KeyboardEvent) {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); openSearch(); return }
   if (event.key === 'Escape' && pickingColor.value) { pickingColor.value = false; message.value = 'Damlalık kapatıldı.'; return }
   if ((event.target as HTMLElement).closest('input, textarea')) return
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); undo() }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo() }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'd' && active.value) { event.preventDefault(); duplicate(active.value) }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && active.value) { event.preventDefault(); clipboard = { ...active.value }; message.value = 'Katman kopyalandı. Yapıştırmak için Ctrl/Cmd+V.' }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v' && clipboard) { event.preventDefault(); paste() }
   if ((event.key === 'Backspace' || event.key === 'Delete') && selected.value) { event.preventDefault(); deleteSelected() }
 }
 window.addEventListener('keydown', onKeys)
@@ -270,8 +364,8 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeys); document.
     <div class="web-status" :class="{ issue: error }">{{ error || message }}</div>
     <div class="web-layout"><aside class="web-pages"><div class="web-panel-heading">SAYFALAR <span>{{ visiblePages.length }}</span></div><template v-if="document"><button v-for="n in visiblePages" :key="n" class="web-page-thumb" :class="{ current: page === n }" @click="page = n"><span class="web-mini-page"><i></i><i></i><i></i></span>Sayfa {{ n }}</button><button class="web-delete-page" :disabled="visiblePages.length < 2" @click="deletePage"><Trash2 :size="15" /> Sayfayı sil</button></template></aside>
       <main class="web-stage"><SearchPanel v-if="document && searchOpen" ref="searchPanel" :pdf="document" :pages="visiblePages" @results="searchResults = $event" @active="showResult" @close="closeSearch" /><div v-if="!document" class="web-empty"><div class="web-empty-icon"><img :src="logo" alt=""></div><span>HER ŞEY TARAYICINDA KALIR</span><h1>PDF’ni aç.<br>İstediğin gibi düzenle.</h1><p>Dosyan sunucuya gönderilmez. Düzenlemeyi bitirdiğinde yeni PDF’yi bilgisayarına indir.</p><button class="web-primary" @click="filePicker"><FolderOpen :size="18" /> Bilgisayarımdan PDF seç</button><small>PDF dosyaları · en fazla 75 MB</small></div>
-        <template v-else><div class="web-page-navigation"><button :disabled="visiblePages.indexOf(page) <= 0" @click="page = visiblePages[visiblePages.indexOf(page) - 1]"><ChevronLeft :size="19" /></button><span>{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="visiblePages.indexOf(page) >= visiblePages.length - 1" @click="page = visiblePages[visiblePages.indexOf(page) + 1]"><ChevronRight :size="19" /></button><strong>{{ name }}</strong></div><div class="web-scroll"><div class="web-paper" :class="{ placing: tool !== 'select' || pickingColor }" @click.capture="pickColor" @click="place"><canvas ref="canvas"></canvas><div class="web-overlay"><template v-for="(result, index) in pageSearchResults" :key="`search-${index}`"><span v-for="(rect, part) in result.rects" :key="part" class="web-search-hit" :class="{ current: result === activeResult }" :style="{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }"></span></template><span v-for="item in annotationsOnPage.filter(replacementChanged)" :key="`mask-${item.id}`" class="web-source-mask" :style="maskStyle(item)"></span><button v-for="(hit, index) in textHits" :key="index" class="web-text-hit" :style="{ left: `${hit.x * 100}%`, top: `${hit.y * 100}%`, width: `${hit.width * 100}%`, height: `${hit.height * 100}%` }" :title="`Metni düzenle: ${hit.text}`" @click="selectExisting(hit, $event)"></button><div v-for="item in annotationsOnPage" :key="item.id" class="web-annotation" :class="[item.type, { selected: selected === item.id, replacement: item.originalText !== undefined, unchanged: item.originalText !== undefined && !replacementChanged(item) }]" :style="{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.width * 100}%`, height: `${item.height * 100}%`, backgroundColor: item.type === 'cover' ? item.color || '#ffffff' : undefined, color: item.type === 'text' ? item.color : undefined, fontSize: item.type === 'text' && item.originalText === undefined ? `${replacementSize(item)}px` : undefined }" @click.stop="selected = item.id" @pointerdown="beginDrag($event, item)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"><template v-if="item.type === 'text' && item.originalText !== undefined"><template v-if="replacementChanged(item)"><canvas v-if="previewFont(item)" class="web-replacement-canvas" :data-id="item.id"></canvas><span v-else class="web-replacement-text" :style="{ fontSize: `${replacementSize(item)}px`, color: item.color, fontFamily: originalFontFamily(item), fontWeight: originalFontWeight(item), fontStyle: previewFont(item) ? 'normal' : italicFontName(item.originalFontName) || Math.abs(item.skew || 0) > .05 ? 'italic' : 'normal' }">{{ previewText(item) }}</span></template></template><template v-else-if="item.type === 'text'">{{ item.text }}</template><img v-else-if="item.type === 'image' && item.data" :src="imageUrl(item.data)" alt="Eklenen görsel" draggable="false" @dragstart.prevent><span v-else></span><span v-if="selected === item.id" class="web-resize-handle" title="Boyutlandır" @pointerdown.stop="beginDrag($event, item, true)" @click.stop="selected = item.id"></span></div></div></div></div></template></main>
-      <aside class="web-properties"><div class="web-panel-heading"><Layers :size="15" /> KATMANLAR</div><template v-if="document"><button v-for="item in annotationsOnPage.slice().reverse()" :key="item.id" class="web-layer" :class="{ current: selected === item.id }" @click="selected = item.id">{{ item.type === 'text' ? 'T' : item.type === 'image' ? '▧' : '□' }} <span>{{ item.type === 'text' ? item.text || 'Metin' : item.type === 'image' ? 'Görsel' : 'Arka plan' }}</span></button><div class="web-layer muted">▤ <span>PDF sayfası</span></div><div class="web-properties-title">ÖZELLİKLER</div><template v-if="active"><label v-if="active.type === 'text'">Metin<textarea v-model="active.text" rows="4" @focus="remember"></textarea></label><label v-if="active.type === 'text'">Boyut (pt)<input :value="active.size" type="number" min="1" max="200" step=".5" @focus="remember" @input="changeSize(active, $event)"></label><label v-if="active.type === 'text' || active.type === 'cover'">Renk<div class="web-color-control"><input v-model="active.color" type="color" @focus="remember"><button type="button" :class="{ current: pickingColor }" title="PDF üzerinden renk seç" @click="startColorPick(active)"><Pipette :size="17" /> Damlalık</button></div></label><label>Genişlik (%)<input v-model.number="active.width" type="number" min=".02" max="1" step=".01" @focus="remember"></label><label>Yükseklik (%)<input v-model.number="active.height" type="number" min=".02" max="1" step=".01" @focus="remember"></label><button class="web-remove" @click="deleteSelected"><Trash2 :size="16" /> Katmanı sil</button></template><p v-else class="web-hint">Bir katman seç veya PDF üzerindeki metne tıkla.</p><div class="web-properties-title">KAYDETME</div><label class="web-checkbox"><input v-model="compact" type="checkbox"> Küçük dosyayı tercih et</label><p class="web-hint">Küçültme her PDF’de dosya boyutunu azaltmayabilir. Gizli bilgileri kaldırmak için arka plan katmanını kullanma.</p></template></aside></div>
+        <template v-else><div class="web-page-navigation"><button :disabled="visiblePages.indexOf(page) <= 0" @click="page = visiblePages[visiblePages.indexOf(page) - 1]"><ChevronLeft :size="19" /></button><span>{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="visiblePages.indexOf(page) >= visiblePages.length - 1" @click="page = visiblePages[visiblePages.indexOf(page) + 1]"><ChevronRight :size="19" /></button><strong>{{ name }}</strong></div><div class="web-scroll"><div class="web-paper" :class="{ placing: tool !== 'select' || pickingColor }" @click.capture="pickColor" @click="place"><canvas ref="canvas"></canvas><div class="web-overlay"><template v-for="(result, index) in pageSearchResults" :key="`search-${index}`"><span v-for="(rect, part) in result.rects" :key="part" class="web-search-hit" :class="{ current: result === activeResult }" :style="{ left: `${rect.x * 100}%`, top: `${rect.y * 100}%`, width: `${rect.width * 100}%`, height: `${rect.height * 100}%` }"></span></template><span v-for="item in annotationsOnPage.filter(replacementChanged)" :key="`mask-${item.id}`" class="web-source-mask" :style="maskStyle(item)"></span><button v-for="(hit, index) in textHits" :key="index" class="web-text-hit" :style="{ left: `${hit.x * 100}%`, top: `${hit.y * 100}%`, width: `${hit.width * 100}%`, height: `${hit.height * 100}%` }" :title="`Metni düzenle: ${hit.text}`" @click="selectExisting(hit, $event)"></button><div v-for="item in annotationsOnPage" :key="item.id" class="web-annotation" :class="[item.type, { selected: selected === item.id, replacement: item.originalText !== undefined, unchanged: item.originalText !== undefined && !replacementChanged(item) }]" :style="{ left: `${item.x * 100}%`, top: `${item.y * 100}%`, width: `${item.width * 100}%`, height: `${item.height * 100}%`, backgroundColor: item.type === 'cover' ? item.color || '#ffffff' : undefined, color: item.type === 'text' ? item.color : undefined, fontSize: item.type === 'text' && item.originalText === undefined ? `${replacementSize(item)}px` : undefined }" @click.stop="selected = item.id" @pointerdown="beginDrag($event, item)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"><template v-if="item.type === 'text' && item.originalText !== undefined"><template v-if="replacementChanged(item)"><canvas v-if="previewFont(item)" class="web-replacement-canvas" :data-id="item.id"></canvas><span v-else class="web-replacement-text" :style="{ fontSize: `${replacementSize(item)}px`, color: item.color, fontFamily: originalFontFamily(item), fontWeight: originalFontWeight(item), fontStyle: previewFont(item) ? 'normal' : italicFontName(item.originalFontName) || Math.abs(item.skew || 0) > .05 ? 'italic' : 'normal' }">{{ previewText(item) }}</span></template></template><span v-else-if="item.type === 'text'" class="web-new-text" :style="{ fontFamily: newTextFamily(item), fontWeight: item.style?.bold ? 'bold' : 'normal', fontStyle: item.style?.italic ? 'italic' : 'normal', textDecoration: item.style?.underline ? 'underline' : 'none' }">{{ item.text }}</span><img v-else-if="item.type === 'image' && item.data" :src="imageUrl(item.data)" alt="Eklenen görsel" draggable="false" @dragstart.prevent><span v-else></span><span v-if="selected === item.id" class="web-resize-handle" title="Boyutlandır" @pointerdown.stop="beginDrag($event, item, true)" @click.stop="selected = item.id"></span></div></div></div></div></template></main>
+      <aside class="web-properties"><div class="web-panel-heading"><Layers :size="15" /> KATMANLAR</div><template v-if="document"><button v-for="item in annotationsOnPage.slice().reverse()" :key="item.id" class="web-layer" :class="{ current: selected === item.id }" @click="selected = item.id">{{ item.type === 'text' ? 'T' : item.type === 'image' ? '▧' : '□' }} <span>{{ item.type === 'text' ? item.text || 'Metin' : item.type === 'image' ? 'Görsel' : 'Arka plan' }}</span></button><div class="web-layer muted">▤ <span>PDF sayfası</span></div><div class="web-properties-title">ÖZELLİKLER</div><template v-if="active"><div v-if="active.type === 'text' && active.originalText === undefined" class="web-format"><button type="button" :class="{ current: active.style?.bold }" title="Kalın" @click="toggleStyle(active, 'bold')"><Bold :size="16" /></button><button type="button" :class="{ current: active.style?.italic }" title="İtalik" @click="toggleStyle(active, 'italic')"><Italic :size="16" /></button><button type="button" :class="{ current: active.style?.underline }" title="Altı çizili" @click="toggleStyle(active, 'underline')"><Underline :size="16" /></button></div><FontPicker v-if="active.type === 'text' && active.originalText === undefined" class="web-font" :library="fontLibrary" :pdf-fonts="pdfFontNames" :source="original" :font-key="active.fontKey" :font-family="active.fontFamily" @change="changeFont(active, $event)" /><p v-if="active.type === 'text' && active.originalText !== undefined" class="web-font-name">Font: <strong>{{ fontLabel(active.originalFontName || 'bilinmiyor') }}</strong></p><label v-if="active.type === 'text'">Metin<textarea v-model="active.text" rows="4" @focus="remember"></textarea></label><label v-if="active.type === 'text'">Boyut (pt)<input :value="active.size" type="number" min="1" max="200" step=".5" @focus="remember" @input="changeSize(active, $event)"></label><label v-if="active.type === 'text' || active.type === 'cover'">Renk<div class="web-color-control"><input v-model="active.color" type="color" @focus="remember"><button type="button" :class="{ current: pickingColor }" title="PDF üzerinden renk seç" @click="startColorPick(active)"><Pipette :size="17" /> Damlalık</button></div></label><label>Genişlik (%)<input v-model.number="active.width" type="number" min=".02" max="1" step=".01" @focus="remember"></label><label>Yükseklik (%)<input v-model.number="active.height" type="number" min=".02" max="1" step=".01" @focus="remember"></label><button class="web-copy" title="Ctrl/Cmd+D" @click="duplicate(active)"><Copy :size="16" /> {{ active.originalText !== undefined ? 'Bu fontla yeni metin ekle' : 'Katmanı kopyala' }}</button><button class="web-remove" @click="deleteSelected"><Trash2 :size="16" /> Katmanı sil</button></template><p v-else class="web-hint">Bir katman seç veya PDF üzerindeki metne tıkla.</p><div class="web-properties-title">KAYDETME</div><label class="web-checkbox"><input v-model="compact" type="checkbox"> Küçük dosyayı tercih et</label><p class="web-hint">Küçültme her PDF’de dosya boyutunu azaltmayabilir. Gizli bilgileri kaldırmak için arka plan katmanını kullanma.</p></template></aside></div>
   </div>
 </template>
 
@@ -284,7 +378,14 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKeys); document.
 .web-annotation.replacement{padding:0;white-space:nowrap;overflow:visible;line-height:1;cursor:text}.web-annotation.replacement.unchanged{background:transparent}.web-replacement-text{display:block;position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;white-space:nowrap;background:transparent;color:#18243a;font-family:"Eko PDF Noto Latin","Eko PDF Noto Ext",sans-serif;line-height:1.1}.web-search-hit{position:absolute;z-index:3;pointer-events:none;border-radius:2px;background:rgba(253,224,71,.45)}.web-search-hit.current{background:rgba(251,146,60,.45);box-shadow:0 0 0 2px #f97316}.web-source-mask{position:absolute;background:#fff;pointer-events:none}.web-resize-handle{position:absolute;z-index:2;right:-5px;bottom:-5px;width:12px;height:12px;background:#3978cf;border:1px solid #fff;border-radius:2px;cursor:nwse-resize;touch-action:none}.web-annotation.selected{overflow:visible}.web-annotation.selected:after{display:none}
 .web-annotation{box-sizing:border-box;border:0;padding:0}
 .web-annotation.text{padding:0}
-.web-annotation.text:not(.replacement){font-family:"Eko PDF Noto Latin","Eko PDF Noto Ext",sans-serif;line-height:1.36}
+.web-annotation.text:not(.replacement){font-family:"Eko PDF Noto Latin","Eko PDF Noto Ext",sans-serif;line-height:1.25}
+.web-new-text{display:block;white-space:pre}
+.web-format{display:flex;gap:4px;border:1px solid #dce2ea;border-radius:8px;padding:3px;margin:12px 0}
+.web-format button{flex:1;display:flex;justify-content:center;border:0;border-radius:6px;background:transparent;color:#52647b;padding:6px;cursor:pointer}
+.web-format button.current{background:#edf4ff;color:#245aa9}
+.web-font{margin:12px 0}
+.web-font-name{font-size:12px;color:#637287;margin:12px 0;word-break:break-all}
+.web-copy{display:flex;align-items:center;gap:7px;width:100%;justify-content:center;border:1px solid #cfe0f5;border-radius:8px;background:#fff;color:#245aa9;font-size:12px;font-weight:600;padding:8px;margin-top:14px;cursor:pointer}
 .web-annotation.selected{border:0;outline:2px solid #3978cf;outline-offset:0}
 .web-annotation.image img{pointer-events:none;user-select:none;-webkit-user-drag:none}
 .web-replacement-canvas{display:block;position:absolute;left:0;top:0;pointer-events:none}

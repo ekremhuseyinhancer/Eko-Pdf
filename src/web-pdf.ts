@@ -26,13 +26,27 @@ export type Annotation = {
   background?: string;
   /** Which match of the original text on the page this is (0 = first). */
   occurrence?: number;
-  /** Formatting of a newly added text layer (desktop editor). */
+  /** Formatting of a newly added text layer. */
   style?: { bold?: boolean; italic?: boolean; underline?: boolean; link?: string };
+  /** Font chosen for a new text layer (see text-fonts.ts); overrides fontFamily. */
+  fontKey?: string;
 }
 
 export type ExportOptions = {
   /** Supplies an installed copy of a font when the PDF only embeds a subset of it. */
   resolveFont?: (name: string) => Promise<ArrayBuffer | Uint8Array | null>
+  /** Bytes of a font chosen for new text by its key (uploaded, installed or taken from the PDF). */
+  fontBytes?: (key: string) => Promise<Uint8Array | null>
+}
+
+/** The font program a PDF embeds for `name` (first page that uses it), or null. */
+export async function pdfFontBytes(source: Uint8Array, name: string): Promise<Uint8Array | null> {
+  const doc = await PDFDocument.load(source.slice(), { updateMetadata: false })
+  for (const page of doc.getPages()) {
+    const bytes = embeddedFontBytes(doc, page, name)
+    if (bytes) return bytes
+  }
+  return null
 }
 
 export function replacementChanged(item: Annotation): boolean {
@@ -64,22 +78,50 @@ function textRuns(text: string, latin: PDFFont, extended: PDFFont,
   return runs
 }
 
+/** Characters the chosen font has use it; the rest fall back to Noto. */
+function customRuns(text: string, custom: { font: PDFFont; characters: Set<number> }, latin: PDFFont, extended: PDFFont,
+  latinCharacters: Set<number>, extendedCharacters: Set<number>): TextRun[] {
+  const runs: TextRun[] = []
+  for (const character of text) {
+    const point = character.codePointAt(0)!
+    const font = custom.characters.has(point) || character === ' ' ? custom.font
+      : latinCharacters.has(point) ? latin : extendedCharacters.has(point) ? extended : null
+    if (!font) throw new Error(`Bu karakter kaydedilemiyor: ${character}`)
+    const last = runs[runs.length - 1]
+    if (last?.font === font) last.text += character
+    else runs.push({ text: character, font })
+  }
+  return runs
+}
+
+/** Font dictionaries of a resource dictionary, including those of its form XObjects. */
+function* fontDictionaries(doc: PDFDocument, resources: PDFDict | undefined, depth = 0): Generator<PDFDict> {
+  if (!resources || depth > 5) return
+  const fonts = resources.lookupMaybe(PDFName.of('Font'), PDFDict)
+  for (const [, reference] of fonts?.entries() || []) {
+    const font = doc.context.lookup(reference)
+    if (font instanceof PDFDict) yield font
+  }
+  const forms = resources.lookupMaybe(PDFName.of('XObject'), PDFDict)
+  for (const [, reference] of forms?.entries() || []) {
+    const form = doc.context.lookup(reference)
+    if (form instanceof PDFStream && form.dict.get(PDFName.of('Subtype'))?.toString() === '/Form')
+      yield* fontDictionaries(doc, form.dict.lookupMaybe(PDFName.of('Resources'), PDFDict), depth + 1)
+  }
+}
+
 function embeddedFontBytes(doc: PDFDocument, page: ReturnType<PDFDocument['getPage']>, name: string): Uint8Array | null {
-  const resources = page.node.Resources()
-  const fonts = resources?.lookupMaybe(PDFName.of('Font'), PDFDict)
-  if (!fonts) return null
-  for (const [, reference] of fonts.entries()) {
-    const font = doc.context.lookup(reference, PDFDict)
+  for (const font of fontDictionaries(doc, page.node.Resources())) {
     if (font.get(PDFName.of('BaseFont'))?.toString().replace(/^\//, '') !== name) continue
     const descendants = font.lookupMaybe(PDFName.of('DescendantFonts'), PDFArray)
     const descriptor = (descendants?.lookup(0, PDFDict) || font).lookupMaybe(PDFName.of('FontDescriptor'), PDFDict)
-    if (!descriptor) return null
+    if (!descriptor) continue
     const stream = descriptor.lookupMaybe(PDFName.of('FontFile2'), PDFStream)
       || descriptor.lookupMaybe(PDFName.of('FontFile3'), PDFStream)
       || descriptor.lookupMaybe(PDFName.of('FontFile'), PDFStream)
-    if (!(stream instanceof PDFRawStream)) return null
+    if (!(stream instanceof PDFRawStream)) continue
     try { return decodePDFRawStream(stream).decode() }
-    catch { return null }
+    catch { continue }
   }
   return null
 }
@@ -134,6 +176,23 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
     })())
     return replacementFonts.get(key)!
   }
+  const chosenFonts = new Map<string, Promise<{ font: PDFFont; characters: Set<number>; name: string } | null>>()
+  function chosenFont(key: string) {
+    if (!chosenFonts.has(key)) chosenFonts.set(key, (async () => {
+      let bytes: Uint8Array | ArrayBuffer | null = await options.fontBytes?.(key) ?? null
+      if (!bytes && key.startsWith('pdf:')) {
+        const name = key.slice(4)
+        bytes = options.resolveFont ? await options.resolveFont(name).catch(() => null) : null
+        if (!bytes) for (const page of doc.getPages()) { bytes = embeddedFontBytes(doc, page, name); if (bytes) break }
+      }
+      if (!bytes) return null
+      try {
+        const font = await doc.embedFont(bytes, { subset: true })
+        return { font, characters: new Set(font.getCharacterSet()), name: font.name }
+      } catch { return null }
+    })())
+    return chosenFonts.get(key)!
+  }
   // Delete the old glyphs of edited text from the page content itself, before anything is drawn.
   // First by character codes, then by position (every glyph on the run's baseline between its
   // edges, also inside form XObjects). The box is only a fallback when both fail.
@@ -175,8 +234,9 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       // New text layer: Unicode fonts (installed Arial/Times/Courier, else Noto) so Turkish letters survive.
       const { bold = false, italic = false, underline = false, link = '' } = annotation.style
       const text = annotation.text || ''
+      const custom = annotation.fontKey ? await chosenFont(annotation.fontKey) : null
       const standard = standardFontName(annotation.fontFamily, bold, italic)
-      let installed = await installedFont(standard)
+      let installed = custom ? null : await installedFont(standard)
       if (installed) {
         const characters = new Set(installed.getCharacterSet())
         if ([...text].some(char => char !== '\n' && !characters.has(char.codePointAt(0)!))) installed = null
@@ -188,18 +248,30 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const wideCharacters = wide === extended ? extendedCharacters : new Set(wide.getCharacterSet())
       const size = annotation.size || 16
       const color = colorFromHex(annotation.color || '#142236')
-      const skew = italic && !installed ? degrees(12) : undefined
+      const skew = italic && !installed && !(custom && /italic|oblique/i.test(custom.name)) ? degrees(12) : undefined
+      // A chosen font has one weight: bold is drawn twice, a hair apart, unless the font is bold itself.
+      const fakeBold = bold && !!custom && !/bold|black|heavy|semibold|demi/i.test(custom.name)
       const top = (1 - annotation.y) * height
       let widest = 0
       const lines = text.split('\n')
       lines.forEach((line, index) => {
         const baseline = top - size - index * size * 1.25
-        const runs = installed ? [{ text: line, font: installed }] : textRuns(line, regular, wide, regularCharacters, wideCharacters)
+        const runs = installed ? [{ text: line, font: installed }]
+          : custom ? customRuns(line, custom, regular, wide, regularCharacters, wideCharacters)
+          : textRuns(line, regular, wide, regularCharacters, wideCharacters)
         let offset = 0
         for (const run of runs) {
           if (!run.text) continue
-          page.drawText(run.text, { x: x + offset, y: baseline, size, font: run.font, color, ...(skew ? { ySkew: skew } : {}) })
-          offset += run.font.widthOfTextAtSize(run.text, size)
+          // A subset font may lack the space glyph: draw word by word with a quarter-em gap.
+          const hasSpace = run.font.getCharacterSet().includes(32)
+          for (const piece of hasSpace ? [run.text] : run.text.split(/( )/)) {
+            if (!piece) continue
+            if (!hasSpace && piece === ' ') { offset += size * SPACE_GAP / 1000; continue }
+            page.drawText(piece, { x: x + offset, y: baseline, size, font: run.font, color, ...(skew ? { ySkew: skew } : {}) })
+            if (fakeBold && custom && run.font === custom.font)
+              page.drawText(piece, { x: x + offset + size * .03, y: baseline, size, font: run.font, color, ...(skew ? { ySkew: skew } : {}) })
+            offset += run.font.widthOfTextAtSize(piece, size)
+          }
         }
         widest = Math.max(widest, offset)
         if (underline && offset > 0) page.drawLine({ start: { x, y: baseline - size * .13 }, end: { x: x + offset, y: baseline - size * .13 },

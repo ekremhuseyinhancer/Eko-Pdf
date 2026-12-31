@@ -45,8 +45,16 @@ fn face_offsets(file: &mut File) -> Option<Vec<u32>> {
     (0..count).map(|i| u32_at(&offsets, i * 4)).collect()
 }
 
-/// PostScript (6) and full (4) names of the face at `offset`.
+/// PostScript (6) and full (4) names of the face at `offset`, normalized.
 fn face_names(file: &mut File, offset: u32) -> Option<Vec<String>> {
+    Some(face_name_records(file, offset)?.into_iter().map(|(_, key, _)| key).fold(vec![], |mut names, key| {
+        if !names.contains(&key) { names.push(key); }
+        names
+    }))
+}
+
+/// (name id, normalized, as written) for the full (4) and PostScript (6) names of the face at `offset`.
+fn face_name_records(file: &mut File, offset: u32) -> Option<Vec<(u16, String, String)>> {
     let header = read_at(file, offset as u64, 12)?;
     let tables = u16_at(&header, 4)? as usize;
     let records = read_at(file, offset as u64 + 12, tables * 16)?;
@@ -69,35 +77,48 @@ fn face_names(file: &mut File, offset: u32) -> Option<Vec<String>> {
             String::from_utf16_lossy(&bytes.chunks_exact(2).map(|pair| u16::from_be_bytes([pair[0], pair[1]])).collect::<Vec<_>>())
         } else { bytes.iter().map(|&b| b as char).collect() };
         let key = normalize(&value);
-        if !key.is_empty() && !names.contains(&key) { names.push(key); }
+        if !key.is_empty() { names.push((name_id, key, value.trim().to_string())); }
     }
     Some(names)
 }
 
-fn scan(directory: &Path, index: &mut FontIndex, depth: usize) {
+struct Fonts { index: FontIndex, names: Vec<String> }
+
+fn scan(directory: &Path, fonts: &mut Fonts, depth: usize) {
     let Ok(entries) = std::fs::read_dir(directory) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() { if depth < 6 { scan(&path, index, depth + 1); } continue; }
+        if path.is_dir() { if depth < 6 { scan(&path, fonts, depth + 1); } continue; }
         let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         if !matches!(extension.as_str(), "ttf" | "otf" | "ttc") { continue; }
         let Ok(mut file) = File::open(&path) else { continue };
         for (face, offset) in face_offsets(&mut file).unwrap_or_default().into_iter().enumerate() {
-            for name in face_names(&mut file, offset).unwrap_or_default() {
-                index.entry(name).or_insert_with(|| (path.clone(), face as u32));
+            let records = face_name_records(&mut file, offset).unwrap_or_default();
+            // The full name is what people know a font by ("Arial Bold"); hidden system faces start with '.'.
+            if let Some((_, _, full)) = records.iter().find(|(id, _, value)| *id == 4 && !value.starts_with('.') && value.is_ascii()) {
+                fonts.names.push(full.clone());
+            }
+            for (_, name, _) in records {
+                fonts.index.entry(name).or_insert_with(|| (path.clone(), face as u32));
             }
         }
     }
 }
 
-fn index() -> &'static FontIndex {
-    static INDEX: OnceLock<FontIndex> = OnceLock::new();
-    INDEX.get_or_init(|| {
-        let mut index = FontIndex::new();
-        for directory in font_directories() { scan(&directory, &mut index, 0); }
-        index
+fn fonts() -> &'static Fonts {
+    static FONTS: OnceLock<Fonts> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let mut fonts = Fonts { index: FontIndex::new(), names: vec![] };
+        for directory in font_directories() { scan(&directory, &mut fonts, 0); }
+        fonts.names.sort_by_key(|name| name.to_lowercase());
+        fonts.names.dedup();
+        fonts
     })
 }
+fn index() -> &'static FontIndex { &fonts().index }
+
+/// Full names of the installed fonts, sorted, for the font menu of new text.
+pub fn list() -> Vec<String> { fonts().names.clone() }
 
 /// Copies one face of a font collection into a standalone sfnt file that PDF libraries can embed.
 fn extract_face(data: &[u8], face: u32) -> Option<Vec<u8>> {
@@ -162,6 +183,14 @@ mod tests {
             let has_cmap = (0..table_count).any(|i| &bytes[12 + i * 16..16 + i * 16] == b"cmap");
             assert!(has_cmap, "{name} has no cmap table");
         }
+    }
+
+    #[test]
+    fn lists_installed_fonts_by_full_name() {
+        if !Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf").exists() { return; }
+        let names = list();
+        assert!(names.iter().any(|name| name == "DejaVu Sans Bold"), "{names:?}");
+        assert!(find("DejaVu Sans Bold").is_some());
     }
 
     #[test]
