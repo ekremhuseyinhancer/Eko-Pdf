@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp, Search, X } from 'lucide-vue-next'
 import { searchDocument, type SearchLayer, type SearchResult } from './pdf-search'
 
 const props = defineProps<{ pdf: pdfjs.PDFDocumentProxy; pages: number[]; layers?: SearchLayer[] }>()
-const emit = defineEmits<{ results: [SearchResult[]]; active: [SearchResult | null]; close: [] }>()
+const emit = defineEmits<{ results: [SearchResult[]]; active: [SearchResult | null, boolean]; close: [] }>()
 
 const input = ref<HTMLInputElement>()
 const query = ref('')
@@ -14,25 +14,40 @@ const active = ref(-1)
 const busy = ref(false)
 let run = 0
 
-async function search() {
+/** Same match after a refresh: same page and the closest position. */
+function keep(found: SearchResult[], previous: SearchResult | undefined) {
+  if (!previous) return -1
+  let best = -1, distance = Infinity
+  found.forEach((result, index) => {
+    if (result.page !== previous.page) return
+    const a = result.rects[0], b = previous.rects[0]
+    const d = a && b ? Math.abs(a.x - b.x) + Math.abs(a.y - b.y) : 0
+    if (d < distance) { distance = d; best = index }
+  })
+  return best
+}
+// A new query jumps to its first match. Edits on the page only refresh the list: the
+// view stays where the user is working instead of jumping to another page.
+async function search(refresh = false) {
   const ticket = ++run
-  if (!query.value.trim()) { results.value = []; active.value = -1; publish(); return }
+  if (!query.value.trim()) { results.value = []; active.value = -1; publish(false); return }
   busy.value = true
   try {
     const found = await searchDocument(props.pdf, query.value, props.pages, props.layers)
     if (ticket !== run) return
+    const previous = results.value[active.value]
     results.value = found
-    active.value = found.length ? 0 : -1
-    publish()
+    active.value = refresh ? keep(found, previous) : found.length ? 0 : -1
+    publish(!refresh)
   } finally { if (ticket === run) busy.value = false }
 }
-function publish() {
+function publish(jump = true) {
   emit('results', results.value)
-  emit('active', results.value[active.value] ?? null)
+  emit('active', results.value[active.value] ?? null, jump)
 }
 function move(delta: number) {
   if (!results.value.length) return
-  active.value = (active.value + delta + results.value.length) % results.value.length
+  active.value = active.value < 0 ? (delta > 0 ? 0 : results.value.length - 1) : (active.value + delta + results.value.length) % results.value.length
   publish()
   nextTick(() => document.querySelector('.eko-search-result.current')?.scrollIntoView({ block: 'nearest' }))
 }
@@ -42,8 +57,8 @@ function onKey(event: KeyboardEvent) {
   else if (event.key === 'Escape') { event.preventDefault(); emit('close') }
 }
 let timer: ReturnType<typeof setTimeout> | undefined
-watch(query, () => { clearTimeout(timer); timer = setTimeout(search, 180) })
-watch(() => [props.pdf, props.pages.join(','), JSON.stringify(props.layers || [])], search)
+watch(query, () => { clearTimeout(timer); timer = setTimeout(() => search(), 180) })
+watch(() => [props.pdf, props.pages.join(','), JSON.stringify(props.layers || [])], () => { clearTimeout(timer); timer = setTimeout(() => search(true), 250) })
 onMounted(() => input.value?.focus())
 defineExpose({ focus: () => { input.value?.focus(); input.value?.select() } })
 </script>
@@ -53,7 +68,7 @@ defineExpose({ focus: () => { input.value?.focus(); input.value?.select() } })
     <div class="eko-search-bar">
       <Search :size="16" class="eko-search-icon" />
       <input ref="input" v-model="query" type="search" placeholder="Belgede ara…" aria-label="Belgede ara" @keydown="onKey" />
-      <span class="eko-search-count">{{ busy ? '…' : query.trim() ? (results.length ? `${active + 1} / ${results.length}` : '0') : '' }}</span>
+      <span class="eko-search-count">{{ busy ? '…' : query.trim() ? (results.length ? `${active >= 0 ? active + 1 : '–'} / ${results.length}` : '0') : '' }}</span>
       <button type="button" title="Önceki (Shift+Enter)" :disabled="!results.length" @click="move(-1)"><ChevronUp :size="16" /></button>
       <button type="button" title="Sonraki (Enter)" :disabled="!results.length" @click="move(1)"><ChevronDown :size="16" /></button>
       <button type="button" title="Kapat (Esc)" @click="emit('close')"><X :size="16" /></button>

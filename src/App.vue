@@ -194,9 +194,9 @@ const activeResult = ref<SearchResult | null>(null)
 const pageSearchResults = computed(() => searchResults.value.filter(result => result.page === page.value))
 function openSearch() { if (!pdf.value) return; searchOpen.value = true; nextTick(() => searchPanel.value?.focus()) }
 function closeSearch() { searchOpen.value = false; searchResults.value = []; activeResult.value = null }
-function showResult(result: SearchResult | null) {
+function showResult(result: SearchResult | null, jump = true) {
   activeResult.value = result
-  if (!result) return
+  if (!result || !jump) return
   setPage(result.page)
   nextTick(() => pageHost.value?.querySelector('.search-hit.current')?.scrollIntoView({ block: 'center', inline: 'nearest' }))
 }
@@ -699,7 +699,7 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'area
         <button v-for="n in visiblePages" :key="n" class="mb-3 flex w-full flex-col items-center rounded-xl border p-3 transition" :class="page === n ? 'border-blue-500 bg-blue-50' : 'border-slate-200 hover:bg-slate-50'" @click="setPage(n)"><div class="mb-2 flex h-24 w-[74px] items-center justify-center rounded border border-slate-200 bg-white shadow-sm"><FileText class="text-slate-300" :size="30" /></div><span class="text-xs font-semibold">Sayfa {{ n }}</span></button>
         <div v-if="pdf" class="mt-4 border-t pt-3"><button class="toolbar-button text-red-600" :disabled="visiblePages.length <= 1" @click="deletePage"><Trash2 :size="16" /> Sayfayı sil</button></div>
       </aside>
-      <main class="relative flex min-w-0 flex-1 flex-col"><SearchPanel v-if="pdf && searchOpen" ref="searchPanel" :pdf="pdf" :pages="visiblePages" :layers="searchLayers" @results="searchResults = $event" @active="showResult" @close="closeSearch" /><div v-if="pdf" class="flex h-11 items-center justify-center gap-3 border-b border-slate-200 bg-white text-sm"><button :disabled="page === visiblePages[0]" @click="step(-1)"><ChevronLeft :size="18" /></button><span class="text-slate-600">{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="page === visiblePages[visiblePages.length - 1]" @click="step(1)"><ChevronRight :size="18" /></button></div>
+      <main class="relative flex min-w-0 flex-1 flex-col"><SearchPanel v-if="pdf && searchOpen" ref="searchPanel" :pdf="pdf" :pages="visiblePages" :layers="searchLayers" @results="searchResults = $event" @active="(result, jump) => showResult(result, jump)" @close="closeSearch" /><div v-if="pdf" class="flex h-11 items-center justify-center gap-3 border-b border-slate-200 bg-white text-sm"><button :disabled="page === visiblePages[0]" @click="step(-1)"><ChevronLeft :size="18" /></button><span class="text-slate-600">{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="page === visiblePages[visiblePages.length - 1]" @click="step(1)"><ChevronRight :size="18" /></button></div>
         <div ref="scrollHost" class="min-h-0 flex-1 overflow-auto p-8"><div v-if="pdf" ref="pageHost" class="relative mx-auto bg-white shadow-[0_12px_50px_rgba(19,39,72,.16)]" :class="{ 'cursor-crosshair': pickingColor || tool === 'area' }" :style="{ width: pageWidth + 'px', height: pageHeight + 'px' }" @click.capture="pickColor" @click="onPageClick" @pointerdown="startArea" @pointermove="moveArea" @pointerup="endArea"><canvas ref="canvas" class="block" />
           <div v-if="areaBox" class="pointer-events-none absolute z-40 border-2 border-dashed border-blue-600 bg-blue-500/10" :style="{ left: areaBox.x * 100 + '%', top: areaBox.y * 100 + '%', width: areaBox.width * 100 + '%', height: areaBox.height * 100 + '%' }" />
           <template v-for="(result, index) in pageSearchResults" :key="`search-${index}`"><span v-for="(rect, part) in result.rects" :key="part" class="search-hit pointer-events-none absolute z-20 rounded-sm" :class="result === activeResult ? 'current bg-orange-400/45 ring-2 ring-orange-500' : 'bg-yellow-300/45'" :style="{ left: rect.x * 100 + '%', top: rect.y * 100 + '%', width: rect.width * 100 + '%', height: rect.height * 100 + '%' }" /></template>
