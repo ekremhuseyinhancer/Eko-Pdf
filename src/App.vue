@@ -9,9 +9,11 @@ import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import ekoLogo from './assets/eko-pdf-logo.png'
 import { exportPdf, replacementChanged, standardFontName, type Annotation } from './web-pdf'
+import SearchPanel from './SearchPanel.vue'
+import type { SearchResult } from './pdf-search'
 import { boldFontName, clearFontCache, createFontCache, drawReplacementPreview, fallbackFontFamily, italicFontName,
   previewFont, previewText, readTextHits, replacementFor, sampleBackground, sampleTextColor, type SourceTextHit } from './pdf-text'
-import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye, Pipette, Download } from 'lucide-vue-next'
+import { FilePlus2, FolderOpen, Save, Type, Image as ImageIcon, PenLine, Stamp, MousePointer2, Trash2, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, FileText, Plus, X, RotateCcw, Minimize2, Bold, Italic, Underline, Link2, Layers, Undo2, Redo2, Eye, Pipette, Download, Search } from 'lucide-vue-next'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 type Tool = 'select' | 'editText' | 'text' | 'image' | 'signature' | 'stamp' | 'cover'
@@ -108,6 +110,23 @@ function changeTextStyle(key: 'bold' | 'italic' | 'underline') {
   edit[key] = !edit[key]
 }
 function removeEdit(id: number) { checkpoint(); edits.value = edits.value.filter(e => e.id !== id); selected.value = null; contextMenu.value = null }
+const searchOpen = ref(false)
+const searchPanel = ref<InstanceType<typeof SearchPanel>>()
+const searchResults = ref<SearchResult[]>([])
+const activeResult = ref<SearchResult | null>(null)
+const pageSearchResults = computed(() => searchResults.value.filter(result => result.page === page.value))
+function openSearch() { if (!pdf.value) return; searchOpen.value = true; nextTick(() => searchPanel.value?.focus()) }
+function closeSearch() { searchOpen.value = false; searchResults.value = []; activeResult.value = null }
+function showResult(result: SearchResult | null) {
+  activeResult.value = result
+  if (!result) return
+  setPage(result.page)
+  nextTick(() => pageHost.value?.querySelector('.search-hit.current')?.scrollIntoView({ block: 'center', inline: 'nearest' }))
+}
+// Ctrl/Cmd+F works wherever the focus is.
+window.addEventListener('keydown', event => {
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'f') { event.preventDefault(); openSearch() }
+})
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && pickingColor.value) { pickingColor.value = false; note.value = 'Damlalık kapatıldı.'; return }
   const target = event.target as HTMLElement
@@ -522,6 +541,7 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
       <button class="toolbar-button" :class="{active: tool === 'stamp'}" :disabled="!pdf" @click="chooseImage('stamp')"><Stamp :size="17" /> Kaşe</button>
       <button class="toolbar-button" :class="{active: tool === 'cover'}" :disabled="!pdf" title="Üzerini beyaz alanla kapatır; güvenli karartma değildir" @click="toolButton('cover')"><Plus :size="17" /> Beyaz alan</button>
       <button class="toolbar-button" :class="{active: showLayers}" :disabled="!pdf" @click="showLayers = !showLayers"><Layers :size="17" /> Katmanlar</button>
+      <button class="toolbar-button" :class="{active: searchOpen}" :disabled="!pdf" title="Belgede ara (Ctrl/Cmd+F)" @click="searchOpen ? closeSearch() : openSearch()"><Search :size="17" /> Ara</button>
       <div class="mx-1 h-7 w-px bg-slate-200" /><button class="toolbar-button !px-2" title="Geri al (Ctrl/Cmd+Z)" :disabled="!undoStack.length" @click="undo"><Undo2 :size="17" /></button><button class="toolbar-button !px-2" title="İleri al (Ctrl/Cmd+Shift+Z)" :disabled="!redoStack.length" @click="redo"><Redo2 :size="17" /></button>
       <input ref="imageInput" class="hidden" type="file" accept="image/png,image/jpeg,image/webp" @change="onImage" />
       <div class="ml-auto flex items-center gap-1 rounded-lg bg-slate-100 p-1"><button class="toolbar-button !p-1.5" :disabled="!pdf" @click="zoom = Math.max(.5, zoom - .1)"><ZoomOut :size="17" /></button><span class="w-12 text-center text-xs font-semibold text-slate-600">{{ Math.round(zoom * 100) }}%</span><button class="toolbar-button !p-1.5" :disabled="!pdf" @click="zoom = Math.min(2, zoom + .1)"><ZoomIn :size="17" /></button></div>
@@ -532,8 +552,9 @@ function toolButton(kind: Tool) { tool.value = kind; note.value = kind === 'edit
         <button v-for="n in visiblePages" :key="n" class="mb-3 flex w-full flex-col items-center rounded-xl border p-3 transition" :class="page === n ? 'border-blue-500 bg-blue-50' : 'border-slate-200 hover:bg-slate-50'" @click="setPage(n)"><div class="mb-2 flex h-24 w-[74px] items-center justify-center rounded border border-slate-200 bg-white shadow-sm"><FileText class="text-slate-300" :size="30" /></div><span class="text-xs font-semibold">Sayfa {{ n }}</span></button>
         <div v-if="pdf" class="mt-4 border-t pt-3"><button class="toolbar-button text-red-600" :disabled="visiblePages.length <= 1" @click="deletePage"><Trash2 :size="16" /> Sayfayı sil</button></div>
       </aside>
-      <main class="flex min-w-0 flex-1 flex-col"><div v-if="pdf" class="flex h-11 items-center justify-center gap-3 border-b border-slate-200 bg-white text-sm"><button :disabled="page === visiblePages[0]" @click="step(-1)"><ChevronLeft :size="18" /></button><span class="text-slate-600">{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="page === visiblePages[visiblePages.length - 1]" @click="step(1)"><ChevronRight :size="18" /></button></div>
+      <main class="relative flex min-w-0 flex-1 flex-col"><SearchPanel v-if="pdf && searchOpen" ref="searchPanel" :pdf="pdf" :pages="visiblePages" @results="searchResults = $event" @active="showResult" @close="closeSearch" /><div v-if="pdf" class="flex h-11 items-center justify-center gap-3 border-b border-slate-200 bg-white text-sm"><button :disabled="page === visiblePages[0]" @click="step(-1)"><ChevronLeft :size="18" /></button><span class="text-slate-600">{{ visiblePages.indexOf(page) + 1 }} / {{ visiblePages.length }}</span><button :disabled="page === visiblePages[visiblePages.length - 1]" @click="step(1)"><ChevronRight :size="18" /></button></div>
         <div ref="scrollHost" class="min-h-0 flex-1 overflow-auto p-8"><div v-if="pdf" ref="pageHost" class="relative mx-auto bg-white shadow-[0_12px_50px_rgba(19,39,72,.16)]" :class="{ 'cursor-crosshair': pickingColor }" :style="{ width: pageWidth + 'px', height: pageHeight + 'px' }" @click.capture="pickColor" @click="onPageClick"><canvas ref="canvas" class="block" />
+          <template v-for="(result, index) in pageSearchResults" :key="`search-${index}`"><span v-for="(rect, part) in result.rects" :key="part" class="search-hit pointer-events-none absolute z-20 rounded-sm" :class="result === activeResult ? 'current bg-orange-400/45 ring-2 ring-orange-500' : 'bg-yellow-300/45'" :style="{ left: rect.x * 100 + '%', top: rect.y * 100 + '%', width: rect.width * 100 + '%', height: rect.height * 100 + '%' }" /></template>
           <span v-for="e in currentEdits.filter(item => isReplacement(item) && replacementChanged(item))" :key="`mask-${e.id}`" class="pointer-events-none absolute bg-white" :style="maskStyle(e as ReplaceEdit)" />
           <div v-if="guides.x !== undefined" class="pointer-events-none absolute bottom-0 top-0 z-30 w-px bg-fuchsia-500" :style="{ left: guides.x * 100 + '%' }" /><div v-if="guides.y !== undefined" class="pointer-events-none absolute left-0 right-0 z-30 h-px bg-fuchsia-500" :style="{ top: guides.y * 100 + '%' }" />
           <button v-for="hit in textHits.filter(h => h.page === page)" :key="`${hit.page}-${hit.occurrence}-${hit.text}`" class="absolute border border-transparent p-0 text-left hover:rounded hover:border-blue-500 hover:bg-blue-100/20" :class="tool === 'select' || tool === 'editText' ? 'cursor-text' : 'pointer-events-none'" :style="{ left: hit.x * 100 + '%', top: hit.y * 100 + '%', width: hit.width * 100 + '%', height: hit.height * 100 + '%' }" :title="`Düzenle: ${hit.text}`" @click="selectExisting(hit, $event)" />

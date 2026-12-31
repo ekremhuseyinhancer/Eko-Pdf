@@ -1,4 +1,4 @@
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFStream, PDFString,
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFOperator, PDFOperatorNames, PDFRawStream, PDFStream, PDFString,
   beginText, decodePDFRawStream, degrees, endText, popGraphicsState, pushGraphicsState, rgb,
   setFillingRgbColor, setFontAndSize, setTextMatrix, showText, type PDFFont } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
@@ -42,6 +42,8 @@ export function replacementChanged(item: Annotation): boolean {
     || Math.abs(item.y - (item.sourceY ?? item.y)) > .00001)
 }
 
+/** Width of a space the font cannot draw, in thousandths of an em. */
+const SPACE_GAP = 250
 type TextRun = { text: string; font: PDFFont }
 function colorFromHex(value: string) {
   const color = /^#[0-9a-f]{6}$/i.test(value) ? value : '#ffffff'
@@ -224,7 +226,8 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       const lines = (annotation.text || '').split('\n')
       if (annotation.originalText !== undefined && annotation.originalFontName && annotation.sourceCodes) {
         const resource = originalFontResource(doc, page, annotation.originalFontName)
-        const characters = [...(annotation.text || '')].filter(char => char !== '\n')
+        // Spaces are often positioned rather than drawn, so the font may have no code for them.
+        const characters = [...(annotation.text || '')].filter(char => char !== '\n' && !(char === ' ' && !Number.isInteger(annotation.sourceCodes![char])))
         if (resource && characters.every(char => Number.isInteger(annotation.sourceCodes![char])
           && annotation.sourceCodes![char] >= 0 && annotation.sourceCodes![char] < 256 ** resource.bytesPerCode)) {
           const size = annotation.size || 16
@@ -234,11 +237,19 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
             * size / (annotation.sourceSize || size)
           page.pushOperators(pushGraphicsState(), setFillingRgbColor(red, green, blue))
           lines.forEach((line, index) => {
-            const hex = [...line].map(char => annotation.sourceCodes![char]
-              .toString(16).padStart(resource.bytesPerCode * 2, '0')).join('')
+            // A space without a code becomes a quarter-em gap in a TJ array.
+            const parts: Array<PDFHexString | number> = []
+            let hex = ''
+            for (const char of line) {
+              const code = annotation.sourceCodes![char]
+              if (Number.isInteger(code)) { hex += code.toString(16).padStart(resource.bytesPerCode * 2, '0'); continue }
+              if (hex) { parts.push(PDFHexString.of(hex)); hex = '' }
+              parts.push(-SPACE_GAP)
+            }
+            if (hex) parts.push(PDFHexString.of(hex))
             page.pushOperators(beginText(), setFontAndSize(resource.key, size),
               setTextMatrix(1, 0, annotation.skew || 0, 1, x, baseline - index * lineHeight),
-              showText(PDFHexString.of(hex)), endText())
+              PDFOperator.of(PDFOperatorNames.ShowTextAdjusted, [doc.context.obj(parts)]), endText())
           })
           page.pushOperators(popGraphicsState())
           continue
@@ -257,7 +268,7 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
         const missing = (font: PDFFont | null) => {
           if (!font) return true
           const characters = new Set(font.getCharacterSet())
-          return [...(annotation.text || '')].some(char => char !== '\n' && !characters.has(char.codePointAt(0)!))
+          return [...(annotation.text || '')].some(char => !/\s/.test(char) && !characters.has(char.codePointAt(0)!))
         }
         if (missing(preferred)) {
           const installed = await installedFont(annotation.originalFontName)
@@ -288,10 +299,16 @@ export async function exportPdf(source: Uint8Array, annotations: Annotation[], r
       runs.forEach((line, index) => {
         let offset = 0
         for (const run of line) {
-          page.drawText(run.text, { x: x + offset, y: firstBaselineY - size * index * fontHeight,
-            size, font: run.font, color: rgb(red, green, blue),
-            ...(annotation.skew ? { ySkew: degrees(Math.atan(annotation.skew) * 180 / Math.PI) } : {}) })
-          offset += run.font.widthOfTextAtSize(run.text, size)
+          // A subset font may lack the space glyph: draw word by word with a quarter-em gap.
+          const hasSpace = run.font.getCharacterSet().includes(32)
+          for (const piece of hasSpace ? [run.text] : run.text.split(/( )/)) {
+            if (!piece) continue
+            if (!hasSpace && piece === ' ') { offset += size * SPACE_GAP / 1000; continue }
+            page.drawText(piece, { x: x + offset, y: firstBaselineY - size * index * fontHeight,
+              size, font: run.font, color: rgb(red, green, blue),
+              ...(annotation.skew ? { ySkew: degrees(Math.atan(annotation.skew) * 180 / Math.PI) } : {}) })
+            offset += run.font.widthOfTextAtSize(piece, size)
+          }
         }
       })
     }

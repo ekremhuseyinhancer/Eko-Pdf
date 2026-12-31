@@ -1,5 +1,24 @@
 [
   {
+    "version": "0.1.6",
+    "date": "2026-12-31",
+    "title": "Belgede arama ve düzgün kelime boşlukları",
+    "sections": [
+      {
+        "title": "Yeni",
+        "items": [
+          "Belgede arama: “Ara” düğmesi veya Ctrl/Cmd+F ile tüm sayfalarda arayabilirsin. Büyük/küçük harf ve Türkçe karakter fark etmez (“siparis” yazınca “SİPARİŞ” de bulunur). Bulunanlar sayfada vurgulanır, Enter ile sonrakine geçilir."
+        ]
+      },
+      {
+        "title": "Düzeltmeler",
+        "items": [
+          "Düzenlenen yazıda kelimeler üst üste binmiyor. Bazı PDF’lerin fontunda boşluk karakteri olmadığı için boşluklar sıfır genişlikte çiziliyordu; artık hem önizlemede hem kaydedilen PDF’te boşluk bırakılıyor."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.1.5",
     "date": "2026-12-28",
     "title": "Düzenlenen yazının eskisi PDF’ten tamamen siliniyor",
