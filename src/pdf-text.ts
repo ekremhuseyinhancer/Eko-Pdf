@@ -227,6 +227,24 @@ export function fallbackFontFamily(item: Annotation): string {
 }
 
 /** Draws the replacement text onto its preview canvas with the original font. */
+// Embedded subset fonts often have no space glyph (spaces are positioned, not drawn), so the
+// canvas would draw spaces with zero width. Such spaces get a quarter-em gap, as on save.
+function spaceWidth(context: CanvasRenderingContext2D, size: number) {
+  const measured = context.measureText(' ').width
+  return measured > size * 0.1 ? measured : size * 0.25
+}
+function lineWidth(context: CanvasRenderingContext2D, line: string, size: number) {
+  return line.split(/( )/).reduce((sum, piece) => sum + (piece === ' ' ? spaceWidth(context, size) : context.measureText(piece).width), 0)
+}
+function drawLine(context: CanvasRenderingContext2D, line: string, size: number) {
+  let x = 0
+  for (const piece of line.split(/( )/)) {
+    if (piece === ' ') { x += spaceWidth(context, size); continue }
+    if (piece) context.fillText(piece, x, 0)
+    x += context.measureText(piece).width
+  }
+}
+
 export function drawReplacementPreview(target: HTMLCanvasElement, pageCanvas: HTMLCanvasElement,
   item: Annotation, zoom: number, cache: FontCache, redraw: () => void) {
   const font = previewFont(item, cache)
@@ -246,7 +264,7 @@ export function drawReplacementPreview(target: HTMLCanvasElement, pageCanvas: HT
   const scale = (item.size || 16) / (item.sourceSize || item.size || 16)
   const lineHeight = (item.sourceHeight ?? item.height) * pageCanvas.clientHeight * scale
   const baseline = ((item.baseline ?? item.y) - (item.sourceY ?? item.y)) * pageCanvas.clientHeight * scale
-  const width = Math.max(item.width * pageCanvas.clientWidth, ...lines.map(line => context.measureText(line).width + 2))
+  const width = Math.max(item.width * pageCanvas.clientWidth, ...lines.map(line => lineWidth(context, line, size) + 2))
     + Math.abs(item.skew || 0) * size
   const height = Math.max(item.height * pageCanvas.clientHeight, baseline + lines.length * lineHeight)
   target.style.width = `${width}px`; target.style.height = `${height}px`
@@ -258,6 +276,6 @@ export function drawReplacementPreview(target: HTMLCanvasElement, pageCanvas: HT
   const skew = item.skew || 0
   lines.forEach((line, index) => {
     context.setTransform(ratio, 0, -skew * ratio, ratio, 0, (baseline + index * lineHeight) * ratio)
-    context.fillText(line, 0, 0)
+    drawLine(context, line, size)
   })
 }
