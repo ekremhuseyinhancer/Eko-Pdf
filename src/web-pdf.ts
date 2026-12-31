@@ -30,6 +30,8 @@ function liberationFor(standard: string): { key: string; url: string } {
 export type Annotation = {
   id: number; page: number; type: 'text' | 'image' | 'cover'; x: number; y: number;
   width: number; height: number; text?: string; size?: number; color?: string; data?: Uint8Array;
+  /** Hidden in the layer list: not drawn and not saved. */
+  hidden?: boolean
   originalText?: string; sourceX?: number; sourceY?: number; sourceWidth?: number; sourceHeight?: number;
   sourceSize?: number; sourceColor?: string; fontFamily?: string; originalFontName?: string;
   previewFontId?: string; baseline?: number; sourceCodes?: Record<string, number>;
@@ -165,6 +167,7 @@ export function standardFontName(family: string | undefined, bold: boolean, ital
 
 export async function exportPdf(source: Uint8Array, annotations: Annotation[], removed: number[], compact: boolean,
   options: ExportOptions = {}): Promise<Uint8Array> {
+  annotations = annotations.filter(annotation => !annotation.hidden)
   const doc = await PDFDocument.load(source.slice(), { updateMetadata: false })
   doc.registerFontkit(fontkit)
   const [latinBytes, extendedBytes] = await Promise.all([latinUrl, latinExtUrl].map(async url => {
